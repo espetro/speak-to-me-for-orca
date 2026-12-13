@@ -135,6 +135,7 @@ async function say(text: string) {
 export function stopReading() {
   reading?.abort();
   reading = undefined;
+  readingFrom = undefined;
   player?.kill();
   player = undefined;
 }
@@ -174,8 +175,9 @@ const introduced = new Set<string>();
  * woken straight back up (a hook, a queued message) and carry on, and then this was not its last word.
  */
 const SETTLE_MS = 2_500;
+type ReadingFrom = { sid: string; rev: string | undefined; asked: number };
 /** The chat whose reply is playing, to stop when the person writes there again. */
-let readingFrom: { sid: string; rev: string | undefined; asked: number } | undefined;
+let readingFrom: ReadingFrom | undefined;
 const botNames = new Map<string, string>();
 
 /** The bot a chat belongs to, from bot.json in its home folder (Orca bots live in ~/.orca/bots/<folder>). */
@@ -204,9 +206,11 @@ async function tick() {
     }
     const revs = await deps.revisions();
     // The person wrote again in the chat being read: the reply is old news, stop reading it.
-    if (readingFrom && reading && revs.get(readingFrom.sid) !== readingFrom.rev) {
-      readingFrom.rev = revs.get(readingFrom.sid);
-      if ((await deps.lastAsked(readingFrom.sid)) > readingFrom.asked) {
+    const playing = readingFrom;
+    if (playing && reading && revs.get(playing.sid) !== playing.rev) {
+      playing.rev = revs.get(playing.sid);
+      // Something else may have started playing during the lookup; that one goes on.
+      if ((await deps.lastAsked(playing.sid)) > playing.asked && readingFrom === playing) {
         deps.log("Speak to Me: stopped, the person replied");
         stopReading();
       }
@@ -247,9 +251,9 @@ async function tick() {
       const from = conversationId === chat.id || introduced.has(noted.id) ? "" : `From ${botName(chat)}. `;
       introduced.add(noted.id);
       const sid = chat.id.slice("chat:".length);
-      readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
+      const source = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
       deps.log(`Speak to Me: reading a note from ${noted.id}`);
-      void read(noted, from, note);
+      void read(noted, from, note, source);
       return;
     }
     if (Date.now() - queue[0].at < SETTLE_MS) return;
@@ -269,9 +273,9 @@ async function tick() {
     introduced.add(reply.id);
     deps.log(`Speak to Me: reading ${reply.id}`);
     const sid = chat.id.slice("chat:".length);
-    readingFrom = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
+    const source = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
     // When its notes were already read, only the answer is left to read.
-    void read(reply, from, (notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
+    void read(reply, from, (notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined, source);
   } catch (error) {
     deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
@@ -302,9 +306,10 @@ function pieces(text: string): string[] {
   return out;
 }
 
-async function read(reply: Reply, from = "", only?: string) {
+async function read(reply: Reply, from = "", only?: string, source?: ReadingFrom) {
   if (!deps || !prefs) return;
   stopReading();
+  readingFrom = source;
   const controller = new AbortController();
   reading = controller;
   const { signal } = controller;
