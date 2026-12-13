@@ -15,6 +15,7 @@ import { isSilent, oneLine, pathOf, placeOf, summarize, type Conversation, type 
 
 /** Orca's data folder. On Windows it is %APPDATA%\\orca, not ~/.config/orca. */
 export const orcaDir = () =>
+  process.env.ORCA_USER_DATA_PATH ?? // the profile this Orca runs from
   process.env.ORCA_USER_DATA ??
   (process.platform === "win32" ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "orca") : join(homedir(), ".config", "orca"));
 export const chatDb = () => join(orcaDir(), "agent-session-domain.db");

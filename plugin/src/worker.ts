@@ -200,7 +200,14 @@ const activate: Activate = (orca) => {
   guard();
   orca.panels.handle("speak", (input, { signal }) => speak(input, signal));
   // Edge voices, then Windows' own (ids start with "win:").
-  orca.panels.handle("voices", async () => [...(await listVoices()), ...(await windowsVoices())]);
+  // Without a connection the Windows ones still load.
+  orca.panels.handle("voices", async () => {
+    const [edge, windows] = await Promise.allSettled([listVoices(), windowsVoices()]);
+    const installed = windows.status === "fulfilled" ? windows.value : [];
+    if (edge.status === "fulfilled") return [...edge.value, ...installed];
+    if (installed.length) return installed;
+    throw edge.reason;
+  });
   orca.panels.handle("conversations", async (input) => {
     const { force = false } = (input ?? {}) as { force?: boolean };
     return { ...(await list(force)), engine: await engine() };

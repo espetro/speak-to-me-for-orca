@@ -106,3 +106,10 @@ test("splitSentences never cuts an emoji in half", () => {
   assert.equal(parts.map((p) => p.text).join(""), text);
   for (const p of parts) assert.doesNotMatch(p.text, /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
 });
+
+test("a lone surrogate before a long word does not stop the splitter", () => {
+  const text = "\ud800 " + "a".repeat(400);
+  assert.equal(splitSentences(text).at(-1)?.to, text.length);
+  const emoji = "a".repeat(299) + "\u{1F600}" + "b".repeat(50);
+  assert.ok(splitSentences(emoji).every((s) => s.text.isWellFormed()));
+});

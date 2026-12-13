@@ -365,19 +365,30 @@ function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; durati
 
 function openStream(signal: AbortSignal) {
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
-  let exe = 0;
-  const start = (): ChildProcess => {
-    const p = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
-    p.stdin?.on("error", () => {});
-    return p;
-  };
-  let p = start();
   const pending: Buffer[] = [];
-  p.on("error", () => {
-    // "ffplay" not on PATH: try the full path once, with what was written so far.
-    if (++exe < FFPLAY.length) (p = start(), (player = p), pending.forEach((b) => p.stdin?.write(b)));
-  });
-  player = p;
+  let exe = 0;
+  let ended = false;
+  let p: ChildProcess;
+  let finished!: () => void;
+  let failed!: (error: Error) => void;
+  const done = new Promise<void>((resolve, reject) => ((finished = resolve), (failed = reject)));
+  done.catch(() => {}); // reported by end()
+  const start = () => {
+    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    p = player = child;
+    child.stdin?.on("error", () => {});
+    child.on("exit", () => finished());
+    child.on("error", () => {
+      if (child.pid !== undefined) return; // it did start
+      if (signal.aborted) return finished();
+      if (++exe >= FFPLAY.length) return failed(new Error("ffplay was not found"));
+      // "ffplay" not on PATH: try the full path once, with what was written so far.
+      start();
+      for (const b of pending) p.stdin?.write(b);
+      if (ended) p.stdin?.end();
+    });
+  };
+  start();
   const onAbort = () => p.kill();
   signal.addEventListener("abort", onAbort, { once: true });
   return {
@@ -385,15 +396,14 @@ function openStream(signal: AbortSignal) {
       pending.push(b);
       p.stdin?.write(b);
     },
-    end: () =>
-      new Promise<void>((resolve) => {
-        p.on("exit", () => resolve());
-        p.stdin?.end();
-        if (p.exitCode !== null) resolve();
-      }).finally(() => {
+    end: () => {
+      ended = true;
+      p.stdin?.end();
+      return done.finally(() => {
         signal.removeEventListener("abort", onAbort);
         if (player === p) player = undefined;
-      }),
+      });
+    },
   };
 }
 

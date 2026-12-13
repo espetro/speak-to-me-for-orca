@@ -1120,7 +1120,14 @@ function showVoices(voices: Voice[]) {
         return group;
       }),
   );
-  if (!voices.some((v) => v.ShortName === settings.voice)) setSettings({ voice: defaults.voice });
+  if (!voices.some((v) => v.ShortName === settings.voice)) {
+    // Replace it only with one of its own kind, and only when that kind was listed: Windows voices keep the
+    // text on this computer, and the Edge ones are missing from the list when offline.
+    const local = settings.voice.startsWith("win:");
+    const sameKind = voices.find((v) => v.ShortName.startsWith("win:") === local);
+    if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
+    else ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
+  }
   renderSettings();
 }
 
@@ -1129,9 +1136,14 @@ async function loadVoices() {
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
-    const voices = await request<Voice[]>("voices");
-    save("voices2", { at: Date.now(), voices });
+    let voices = await request<Voice[]>("voices");
+    // Only Windows' own voices came back: offline. Keep the saved Edge ones with them, and ask again next time (at: 0).
+    const isWindows = (v: Voice) => v.ShortName.startsWith("win:");
+    const offline = voices.every(isWindows);
+    if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isWindows(v)), ...voices];
+    save("voices2", { at: offline ? 0 : Date.now(), voices });
     showVoices(voices);
+    if (!voices.some((v) => isWindows(v) === isWin(settings.voice))) setStatus("Could not load the Edge voices. Windows voices work offline.", true);
   } catch (error) {
     if (cached) return;
     ui.voice.replaceChildren(new Option(settings.voice, settings.voice));

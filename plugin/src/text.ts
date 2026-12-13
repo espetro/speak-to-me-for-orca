@@ -53,7 +53,7 @@ export function splitSentences(text: string): Sentence[] {
         const window = text.slice(from, from + MAX_SENTENCE);
         const cut = Math.max(window.lastIndexOf(", "), window.lastIndexOf("; "), window.lastIndexOf(": "));
         let at = cut > MAX_SENTENCE / 3 ? cut + 1 : window.lastIndexOf(" ") > 0 ? window.lastIndexOf(" ") : MAX_SENTENCE;
-        if (/[\uD800-\uDBFF]/.test(text[from + at - 1])) at--; // never split a surrogate pair
+        if (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(from + at - 1, from + at + 1))) at--; // never split a surrogate pair
         push(from, from + at);
         from += at;
       }
