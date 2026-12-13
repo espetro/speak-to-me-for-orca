@@ -5,6 +5,7 @@
  * makes the speech itself and plays it with ffplay, without a window.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -161,11 +162,16 @@ type Chat = { id: string; epoch: string; title: string; home?: string };
 const seen = new Map<string, string>();
 /** Chats whose newest reply is not ready yet: looked at every tick until it is. */
 const pending = new Set<string>();
+/** Chats whose replies could not be read last time, so the log says it once. */
+const unreadable = new Set<string>();
 let chats: Chat[] = [];
 let chatsAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
-const queue: { reply: Reply; chat: Chat; at: number; note?: string }[] = [];
+const queue: { reply: Reply; chat: Chat; at: number; note?: string; asked?: number }[] = [];
+/** Chat id -> when to look again, after a lookup for its waiting reply failed; meanwhile other chats are read. */
+const retryAt = new Map<string, number>();
+const RETRY_MS = 3_000;
 /** Reply id -> how many of its notes were queued, so each note is read once. */
 const notesQueued = new Map<string, number>();
 /** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
@@ -198,6 +204,7 @@ function botName(chat: Chat): string {
 async function tick() {
   if (ticking || !deps || !prefs) return;
   ticking = true;
+  let trying: string | undefined;
   try {
     if (Date.now() - chatsAt > CHATS_MS) {
       // "Look around" runs write suggestions, not replies to the person.
@@ -220,9 +227,20 @@ async function tick() {
       const rev = revs.get(sid) ?? "";
       const first = !seen.has(chat.id);
       if (!first && seen.get(chat.id) === rev && !pending.has(chat.id)) continue;
+      let list: Reply[];
+      try {
+        list = await deps.chatReplies(sid, chat.epoch);
+      } catch (error) {
+        // Its revision stays unseen, so the next tick tries again; the other chats go on.
+        if (!unreadable.has(chat.id)) deps.log(`Speak to Me: could not read a chat: ${(error as Error).message}`);
+        unreadable.add(chat.id);
+        continue;
+      }
+      unreadable.delete(chat.id);
       seen.set(chat.id, rev);
-      const list = await deps.chatReplies(sid, chat.epoch);
-      if (list.length && !isReady(list.at(-1)!)) pending.add(chat.id);
+      const newest = list.at(-1);
+      // A stopped chat without a final answer is looked at again when its revision changes.
+      if (newest && !isReady(newest) && !newest.idle) pending.add(chat.id);
       else pending.delete(chat.id);
       for (const r of list) {
         // Notes the agent finished while still working are read straight away, in order.
@@ -245,38 +263,49 @@ async function tick() {
     if (reading || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
-    if (queue[0].note) {
-      const { reply: noted, chat, note } = queue.shift()!;
-      const { conversationId } = await deps.pulse(prefs.wanted);
-      const from = conversationId === chat.id || introduced.has(noted.id) ? "" : `From ${botName(chat)}. `;
-      introduced.add(noted.id);
-      const sid = chat.id.slice("chat:".length);
-      const source = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
-      deps.log(`Speak to Me: reading a note from ${noted.id}`);
-      void read(noted, from, note, source);
-      return;
+    const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
+    if (!next || (!next.note && Date.now() - next.at < SETTLE_MS)) return;
+    trying = next.chat.id;
+    const { reply: queued, chat, note } = next;
+    // It stays in the queue until every lookup has worked, so a failed one is tried again.
+    const remove = () => {
+      if (queue.includes(next)) queue.splice(queue.indexOf(next), 1);
+    };
+    // The session was started over or is gone: what it said before is not read.
+    if (!chats.some((c) => c.id === chat.id && c.epoch === chat.epoch)) return void remove();
+    const sid = chat.id.slice("chat:".length);
+    // Taken before the first lookup and kept for a retry: a message written since then is newer, and stops this reading.
+    const asked = (next.asked ??= await deps.lastAsked(sid));
+    let reply = queued;
+    if (!note) {
+      const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
+      if (!now || !isReady(now)) {
+        // The agent carried on: forget it for now, it comes back when it is ready again.
+        remove();
+        settled.delete(queued.id);
+        pending.add(chat.id);
+        return;
+      }
+      if (now.answer !== queued.answer) return void Object.assign(next, { reply: now, at: Date.now() });
+      reply = now;
     }
-    if (Date.now() - queue[0].at < SETTLE_MS) return;
-    const { reply: queued, chat } = queue.shift()!;
-    const now = (await deps.chatReplies(chat.id.slice("chat:".length), chat.epoch)).find((r) => r.id === queued.id);
-    if (!now || !isReady(now)) {
-      // The agent carried on: forget it for now, it comes back when it is ready again.
-      settled.delete(queued.id);
-      pending.add(chat.id);
-      return;
-    }
-    if (now.answer !== queued.answer) return void queue.unshift({ reply: now, chat, at: Date.now() });
-    const reply = now;
     const { conversationId } = await deps.pulse(prefs.wanted);
+    const wroteAgain = (await deps.lastAsked(sid)) > asked;
+    // Turned off, or something else started playing, during the lookups.
+    if (muted) return void (queue.length = 0);
+    if (reading || !queue.includes(next)) return;
+    remove();
+    if (wroteAgain) return;
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
     introduced.add(reply.id);
-    deps.log(`Speak to Me: reading ${reply.id}`);
-    const sid = chat.id.slice("chat:".length);
-    const source = { sid, rev: (await deps.revisions()).get(sid), asked: await deps.lastAsked(sid) };
+    deps.log(`Speak to Me: reading ${note ? "a note from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
-    void read(reply, from, (notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined, source);
+    const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
+    void read(reply, from, only, { sid, rev: revs.get(sid), asked });
   } catch (error) {
+    if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
+    chatsAt = 0; // the session may have been started over meanwhile
     deps.log(`Speak to Me: ${(error as Error).message}`);
   } finally {
     ticking = false;
@@ -290,7 +319,14 @@ export async function readLatest() {
   if (!conversationId) return;
   const all = await deps.replies(conversationId);
   const latest = all.findLast(isReady) ?? all.at(-1);
-  if (latest) void read(latest);
+  if (!latest) return;
+  // Read here, so it is not read again when its turn in the queue comes. Its notes are part of the full text only.
+  const full = prefs.include === "full";
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const { reply, note } = queue[i];
+    if (reply.id === latest.id && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
+  }
+  void read(latest);
 }
 
 function pieces(text: string): string[] {
@@ -346,6 +382,8 @@ async function read(reply: Reply, from = "", only?: string, source?: ReadingFrom
     await stream?.end();
   } catch (error) {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
+    // Let the player finish what it already has and close; left open, it would wait for more forever.
+    await stream?.end().catch(() => {});
   } finally {
     if (reading === controller) reading = undefined;
   }
@@ -407,7 +445,6 @@ function openStream(signal: AbortSignal) {
   };
 }
 
-let fileNo = 0;
 /** Windows voices are made locally and fast: the first piece alone so speech starts at once, then the rest. */
 async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController) {
   const { signal } = controller;
@@ -428,11 +465,12 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
 }
 
 async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
-  const file = join(tmpdir(), `speak-to-me-${process.pid}-${fileNo++ % 4}.${ext}`);
-  await writeFile(file, audio);
+  const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
   const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
+    await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
     for (const exe of FFPLAY) {
+      if (signal.aborted) return; // stopped while the file was written
       const ok = await new Promise<boolean>((resolve) => {
         const p = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
         player = p;

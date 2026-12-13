@@ -598,6 +598,8 @@ async function listConversations(force = false) {
 }
 
 let pulsing = false;
+/** The error the last pulse put in the status line; the next one that works takes it away. */
+let pulseError = "";
 async function pulse() {
   // Keeps checking while the panel is hidden behind another tab, so replies are still read aloud.
   if (pulsing) return;
@@ -635,10 +637,17 @@ async function pulse() {
     }
     if (fingerprint !== shownFingerprint) {
       shownFingerprint = fingerprint;
-      await refreshReplies();
+      try {
+        await refreshReplies();
+      } catch (error) {
+        shownFingerprint = ""; // try again on the next pulse
+        throw error;
+      }
     } else if (replies.length) autoRead(replies);
+    if (pulseError && ui.status.textContent === pulseError) setStatus("Ready");
+    pulseError = "";
   } catch (error) {
-    setStatus(errorText(error), true);
+    setStatus((pulseError = errorText(error)), true);
   } finally {
     pulsing = false;
   }
