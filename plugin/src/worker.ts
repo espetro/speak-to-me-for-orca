@@ -183,7 +183,7 @@ export async function pulse(input: unknown) {
   if (!id) return { conversationId: null, fingerprint: "", how };
   const c = await find(id).catch(() => undefined);
   if (!c) return { conversationId: null, fingerprint: "", how };
-  return { conversationId: c.id, fingerprint: await fingerprint(c), how, bot: botFolder((c as { home?: string }).home) };
+  return { conversationId: c.id, fingerprint: await fingerprint(c), how, bot: botFolder((c as { home?: string }).home) ?? null };
 }
 
 /**

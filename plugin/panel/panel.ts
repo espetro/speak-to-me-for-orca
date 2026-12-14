@@ -642,7 +642,7 @@ async function pulse() {
   pulsing = true;
   pulseAgain = false;
   try {
-    const { conversationId, fingerprint, how, muted, bot } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string }>("pulse", {
+    const { conversationId, fingerprint, how, muted, bot } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string | null }>("pulse", {
       conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
@@ -662,7 +662,7 @@ async function pulse() {
       },
     });
     if (typeof muted === "boolean") $<HTMLInputElement>("autoRead").checked = !muted;
-    shownBot = bot;
+    shownBot = bot ?? undefined;
     if (switchShows !== playerBot()) renderVoiceSwitch();
     if (how !== shownHow) {
       shownHow = how;
