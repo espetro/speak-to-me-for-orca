@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { botFolder } from "./bots.ts";
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
@@ -23,6 +24,10 @@ export type Prefs = {
   /** Read the agent's notes as it writes them, before the answer. On unless turned off. */
   notes?: boolean;
   rules: SpeechRules;
+  /** Folder names of bots that are not read aloud. */
+  mutedBots?: string[];
+  /** What is written with one of these in it is not read aloud, whatever the case. */
+  mutedWords?: string[];
   voice: string;
   rate: string;
   pitch: string;
@@ -141,6 +146,13 @@ export function stopReading() {
   player = undefined;
 }
 
+/** Stops only what is being read now; whatever waits in the queue is read next. Does nothing in silence. */
+export function skip() {
+  if (!reading) return;
+  deps?.log("Speak to Me: skipped");
+  stopReading();
+}
+
 export const panelAway = () => Date.now() - panelSeen > PANEL_AWAY_MS;
 
 export function start(d: Deps) {
@@ -199,6 +211,14 @@ function botName(chat: Chat): string {
     botNames.set(home, name);
   }
   return botNames.get(home) || chat.title;
+}
+
+/** Muted in the settings: the bot, or a word in what would be read. */
+function unwanted({ chat, reply, note }: (typeof queue)[number]): boolean {
+  const folder = botFolder(chat.home);
+  if (folder && prefs?.mutedBots?.includes(folder)) return true;
+  const text = (note ?? (prefs?.include === "full" ? reply.full : reply.answer)).toLowerCase();
+  return (prefs?.mutedWords ?? []).some((word) => word && text.includes(word.toLowerCase()));
 }
 
 async function tick() {
@@ -263,6 +283,7 @@ async function tick() {
     if (reading || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
+    for (let i = queue.length - 1; i >= 0; i--) if (unwanted(queue[i])) queue.splice(i, 1);
     const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
     if (!next || (!next.note && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;

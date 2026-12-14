@@ -17,6 +17,8 @@ import type { Conversation, Reply } from "./replies.ts";
 import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
 import * as bg from "./background.ts";
+import { bots } from "./bots.ts";
+import { setShortcut, shortcuts } from "./shortcuts.ts";
 import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
 
 // ---------- speech ----------
@@ -214,6 +216,12 @@ const activate: Activate = (orca) => {
   });
   orca.panels.handle("replies", (input) => replies(input));
   orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
+  orca.panels.handle("bots", () => bots());
+  orca.panels.handle("shortcuts", () => shortcuts());
+  orca.panels.handle("setShortcut", (input) => {
+    const { command = "", key = "" } = (input ?? {}) as { command?: string; key?: string };
+    return setShortcut(command, key);
+  });
   orca.panels.handle("pulse", async (input) => {
     const { visible = true, prefs } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs };
     bg.panelPulse(visible, prefs);
@@ -236,6 +244,10 @@ const activate: Activate = (orca) => {
     if (bg.readingNow()) return bg.stopReading();
     void bg.readLatest();
   });
+  orca.commands.register("speakToMe.skip", () => {
+    bg.skip();
+    orca.panels.post("skip"); // a reply played from the panel stops there
+  });
   orca.commands.register("speakToMe.toggleAutoRead", () => void bg.toggleMuted());
   // The status bar item shows on/off; having one also keeps this worker running, so replies are read
   // after a restart and Orca does not stop it when idle.
@@ -246,7 +258,7 @@ const activate: Activate = (orca) => {
         text: muted ? "Speak to Me off" : "Speak to Me",
         icon: muted ? "pause" : "play",
         tone: muted ? "neutral" : "accent",
-        tooltip: muted ? "Not reading replies aloud. Click to turn on (Ctrl+Alt+M)." : "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+        tooltip: muted ? "Not reading replies aloud. Click to turn on." : "Reading new replies aloud. Click to turn off.",
       })
       .catch(() => {}),
   );

@@ -21,7 +21,8 @@ export function stripMarkdown(markdown: string): string {
     .replace(/^[ \t]{0,3}>[ \t]?/gm, "")
     .replace(/^[ \t]*([-*+]|\d+[.)])[ \t]+/gm, "")
     .replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, "")
-    .replace(/^\|?[ \t]*:?-{3,}.*$/gm, "") // table separator rows
+    .replace(/^\|?[ \t]*:?-{3,}.*\n?/gm, "") // table separator rows
+    .replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/gm, "") // the bars at a table row's ends
     .replace(/[ \t]*\|[ \t]*/g, ", ") // table cells
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
     .replace(/(^|[^\w*])[*_](?=\S)([^*_\n]*?\S)[*_](?!\w)/g, "$1$2")

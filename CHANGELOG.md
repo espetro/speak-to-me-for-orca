@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Mute and unmute with Ctrl+M (was Ctrl+Alt+M).
+- New: press Ctrl twice to skip what is being read.
+- New: pick other shortcuts under the gear, from the keys Orca leaves free.
+- New: name bots or words whose replies should not be read on their own.
+- The panel opens on your replies. Voice settings moved under the gear, with online and offline voices in one list.
+- The panel always follows the chat on screen. The tab for picking another chat is gone.
+- Speed, pitch and volume no longer change when you switch voices.
+- One setting decides whether notes are read along with answers.
+- The settings say whether the chosen voice sends text to Microsoft.
+- Removed the box for pasting text.
+
 ## 1.2.0
 
 - The agent's notes are read as it writes them, then the answer. Turn it off under the gear: "Read the agent's notes while it works".

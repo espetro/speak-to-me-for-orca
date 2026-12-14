@@ -16,10 +16,13 @@ It runs on Windows 11. I haven't tried it on macOS or Linux.
 
 | Press | To |
 | --- | --- |
-| **Ctrl+Alt+M** | Mute or unmute. Muting also cuts off whatever is playing. You'll hear "Speak to Me off" or "Speak to Me on". |
+| **Ctrl+M** | Mute or unmute. Muting also cuts off whatever is playing. You'll hear "Speak to Me off" or "Speak to Me on". |
+| **Ctrl twice** | Skip what's being read. If another reply is waiting, it starts next. |
 | **Ctrl+Alt+R** | Stop what's playing. When nothing is playing, hear the latest reply again. |
 
-The **Speak to Me** label in Orca's status bar shows whether it's on. Click it to mute or unmute, same as Ctrl+Alt+M. On a Mac it's ⌘⌥M and ⌘⌥R.
+The **Speak to Me** label in Orca's status bar shows whether it's on. Click it to mute or unmute, same as Ctrl+M. On a Mac the last one is ⌘⌥R; the others are the same.
+
+To use other keys, open the gear in the panel and pick from the list under **Shortcuts**. It offers only keys Orca leaves free. Orca starts using the new key after a restart, or right away if you open its Settings → Shortcuts and choose "Reload from disk" in the menu beside "Edit file in Orca". Your choice is saved in Orca's own `~/.orca/keybindings.json`.
 
 To switch the plugin off entirely: `orca plugin disable impinethanku.speak-to-me`.
 
@@ -48,21 +51,21 @@ Pick the voice at the top of the panel. There are two kinds:
 - **Edge voices**: Microsoft's natural-sounding voices, in many languages. Needs internet.
 - **Windows voices**: the ones that come with Windows. Work offline. They sound more robotic and can't change pitch.
 
-Speed starts at 1.25x. Speed, pitch and volume are saved separately for each voice, and you can pin favourites to switch between them quickly.
+Speed starts at 1.25x. Speed, pitch and volume stay as you set them when you switch voices, and you can pin favourites to switch between them quickly.
 
 ## What gets read
 
 Code blocks, long links, file paths and IDs would be painful to hear, so they're replaced with short mentions like "see the code in the chat" or just a file name. You can change how each is handled under the gear icon in the panel.
 
-Also under the gear:
-- **Read the agent's notes while it works, then the answer**: on by default. Turn it off to hear only finished answers.
-- **Each reply**: the answer only (default), or everything the agent wrote.
+**Read**, also under the gear, is set to "Notes too": you hear the agent's notes while it works, then the answer. Choose "Answers only" to hear just finished answers.
+
+Under **Don't read** you can list bots and words. Replies from those bots, or with one of those words in them, aren't read on their own. You can still play them from the panel.
 
 Orca's "Look around" suggestions and messages bots send each other aren't read.
 
 ## The panel
 
-You don't need the panel day to day, but it's there when you want to go back to something. It lists the replies in the chat you're viewing (or another chat you pick), each with a play button. Click a sentence to start from there. There's also a Paste tab for reading any text you drop in.
+You don't need the panel day to day, but it's there when you want to go back to something. It lists the replies in the chat you're viewing, each with a play button. Click a sentence to start from there. Voices, speed and what gets read are under the gear.
 
 ## Privacy
 
@@ -82,7 +85,7 @@ Full access means its worker runs as a normal program under your account. It use
 - Make sure you opened the panel once after installing.
 - `orca plugin logs impinethanku.speak-to-me` shows what it's doing.
 
-Orca's chat files are an internal format. If an Orca update changes them, reading may break until the plugin is updated; the Paste tab keeps working.
+Orca's chat files are an internal format. If an Orca update changes them, reading may break until the plugin is updated.
 
 ## What's new compared to Whalesong
 
@@ -91,7 +94,7 @@ Whalesong put a play button on every reply in a sidebar panel. Speak to Me keeps
 - Reading in the background with the sidebar closed, starting with Orca and running all the time
 - Replies from every chat, with the bot's name first when it's not the chat on screen
 - Notes read as the agent writes them, before the answer
-- Ctrl+Alt+M and a status bar switch to mute, with a spoken "on" or "off"
+- Ctrl+M and a status bar switch to mute, with a spoken "on" or "off"
 - Ctrl+Alt+R working without the panel open
 - Stopping as soon as you reply in that chat
 - Offline Windows voices next to Edge's

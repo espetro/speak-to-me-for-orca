@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
 import type { Reply } from "../src/replies.ts";
@@ -235,6 +235,88 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     const before = looked.D;
     await run(5);
     assert.equal(looked.D, before);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("skipping stops only the reply being read, and the next one waiting is read", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 3_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["E", "1"], ["F", "1"]]);
+  const replies: Record<string, Reply[]> = { E: [], F: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ["E", "F"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    background.skip(); // nothing is being read: nothing happens
+    assert.equal(background.readingNow(), false);
+    for (const id of ["E", "F"]) (replies[id] = [reply(id, "1")]), revisions.set(id, "2");
+    await run(6);
+    assert.ok(spoken.some((text) => text.includes("Answer in E")));
+    assert.ok(!spoken.some((text) => text.includes("Answer in F")));
+    background.skip();
+    assert.equal(background.readingNow(), false);
+    await run(3);
+    assert.ok(spoken.some((text) => text.includes("Answer in F")));
+    assert.equal(background.isMuted(), false);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("muted bots and words stay silent, and the others are still read", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 4_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["G", "H", "I"];
+  const revisions = new Map(ids.map((id) => [id, "1"]));
+  const replies: Record<string, Reply[]> = { G: [], H: [], I: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id, home: id === "G" ? join(homedir(), ".orca", "bots", "quiet-bot") : undefined })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, { ...(prefs as object), mutedBots: ["quiet-bot"], mutedWords: ["IN h"] } as never);
+  try {
+    await run(2);
+    for (const id of ids) (replies[id] = [reply(id, "1")]), revisions.set(id, "2");
+    await run(8);
+    assert.deepEqual(ids.filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["I"]);
+    // Read aloud again later, what was silent before does not come back.
+    background.skip();
+    background.panelPulse(false, prefs);
+    await run(8);
+    assert.deepEqual(ids.filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["I"]);
   } finally {
     background.stop();
     mock.timers.reset();

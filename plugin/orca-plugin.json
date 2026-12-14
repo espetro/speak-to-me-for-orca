@@ -22,11 +22,13 @@
     ],
     "commands": [
       { "id": "speakToMe.latest", "title": "Speak to Me: Read the latest reply (or stop)" },
+      { "id": "speakToMe.skip", "title": "Speak to Me: Skip what is being read" },
       { "id": "speakToMe.toggleAutoRead", "title": "Speak to Me: Turn reading new replies aloud off or on" }
     ],
     "keybindings": [
       { "command": "speakToMe.latest", "key": "Mod+Alt+R" },
-      { "command": "speakToMe.toggleAutoRead", "key": "Mod+Alt+M" }
+      { "command": "speakToMe.skip", "key": "DoubleTap+Ctrl" },
+      { "command": "speakToMe.toggleAutoRead", "key": "Ctrl+M" }
     ],
     "statusBarItems": [
       {
@@ -34,7 +36,7 @@
         "text": "Speak to Me",
         "icon": "play",
         "tone": "accent",
-        "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+        "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+M).",
         "command": "speakToMe.toggleAutoRead"
       }
     ]
