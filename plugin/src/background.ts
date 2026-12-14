@@ -365,7 +365,7 @@ async function tick() {
         pending.add(chat.id);
         return;
       }
-      if (now.answer !== queued.answer) return void Object.assign(next, { reply: now, at: Date.now(), since: Date.now(), asked: undefined });
+      if (now.answer !== queued.answer) return void Object.assign(next, { reply: now, at: Date.now() });
       reply = now;
     }
     const { conversationId } = await deps.pulse(prefs.wanted);

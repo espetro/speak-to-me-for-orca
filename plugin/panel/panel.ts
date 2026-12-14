@@ -1255,6 +1255,8 @@ async function loadVoices() {
 
 renderSettings();
 setState("idle");
+// A panel closed while it played could not say it stopped.
+request("playing", {}).catch(() => {});
 showView("replies");
 loadVoices();
 listConversations().then(pulse);
