@@ -545,7 +545,11 @@ class PlayerError extends Error {
     this.missing = missing;
   }
 }
-const stopped = (code: number, heard: boolean) => new PlayerError(`the player stopped with an error (${code})`, heard);
+/** Why a player that ended by itself failed, if it did. Without a sound device ffplay ends as if all went well, its clock never started. */
+function failure(child: ChildProcess, code: number | null, sounded: boolean, heardBefore = false): PlayerError | undefined {
+  if (code) return new PlayerError(`the player stopped with an error (${code})`, heardBefore || sounded);
+  if (child.stderr && !sounded) return new PlayerError("no sound came out, check the sound device", heardBefore);
+}
 
 /** Edge sends constant-bitrate MP3 (24 kHz, 48 kbit/s) ending in about a second of silence; cut it at whole frames. */
 const FRAME_BYTES = 144;
@@ -593,7 +597,12 @@ function openStream(signal: AbortSignal) {
     p = player = child;
     const sounded = soundOf(child);
     child.stdin?.on("error", () => {});
-    child.on("exit", (code) => (code && !signal.aborted ? failed(stopped(code, sounded())) : finished()));
+    // "close", not "exit": by then everything it printed has been read.
+    child.on("close", (code) => {
+      if (child.pid === undefined) return; // it never started: see "error"
+      const error = signal.aborted ? undefined : failure(child, code, sounded());
+      error ? failed(error) : finished();
+    });
     child.on("error", () => {
       if (child.pid !== undefined) return; // it did start
       if (signal.aborted) return finished();
@@ -662,10 +671,10 @@ async function play(audio: Buffer, seconds: number | undefined, signal: AbortSig
         const onAbort = () => p.kill();
         signal.addEventListener("abort", onAbort, { once: true });
         p.on("error", () => resolve(false));
-        p.on("exit", (code) => {
+        p.on("close", (code) => {
           signal.removeEventListener("abort", onAbort);
-          if (code && !signal.aborted) reject(stopped(code, heardBefore || sounded()));
-          else resolve(true);
+          const error = signal.aborted ? undefined : failure(p, code, sounded(), heardBefore);
+          error ? reject(error) : resolve(true);
         });
       });
       if (ok) return;

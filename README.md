@@ -1,5 +1,7 @@
 # Speak to Me for Orca
 
+[한국어](README.ko.md)
+
 <img src="docs/cover.png" alt="Speak to Me: a large play button next to a reply being read aloud, with the current word marked">
 
 Ever walked away from your desk and wondered whether your agent was done yet?
@@ -21,7 +23,7 @@ It runs on Windows, Mac and Linux. Microsoft's online voices work on all three a
 - **The first reply too.** A brand-new chat is read from its very first answer, even a quick one.
 - **One at a time.** Replies from other chats wait their turn.
 - **Never twice.** A reply you already played, or moved on from with a new message, isn't read again. While you play one in the panel, the rest wait.
-- **Not the noise.** Links, commit hashes, IDs, arrows and emoji are left out, and so is a line that only holds links or files. You can turn links and IDs back on. A link's words are still read when they say something; only its address, a file name or words like "open" and "view" are left out. Code gets a short mention and a path is cut to its file name. Messages between bots and Orca's "Look around" suggestions aren't read.
+- **Not the noise.** Links, commit hashes, IDs, arrows and emoji are left out, and so is a line that only holds links or files. You can turn links and IDs back on. A link's words are still read when they say something; only its address, a file name or words like "open" and "view" are left out. A line that only links to a page on your own computer or home network is skipped too. Code gets a short mention and a path is cut to its file name. Messages between bots and Orca's "Look around" suggestions aren't read.
 
 ## Know who's talking
 

@@ -595,14 +595,18 @@ test("a reply the voice service failed on is tried again, and the status says wh
     assert.match(state().problem, /did not answer/);
   }));
 
-test("a player that stops with an error is reported", async () => {
+// A stand-in for ffplay that ends at once: with an error, or as it does without a sound device, silent and without one.
+for (const [name, exe, code, problem] of [
+  ["a player that stops with an error is reported", "where.exe", 1, /stopped with an error/],
+  ["a player that ends without a sound is reported", "doskey.exe", 0, /no sound came out/],
+] as const) test(name, async () => {
   const folder = mkdtempSync(join(tmpdir(), "speak-to-me-player-"));
-  if (process.platform === "win32") copyFileSync(join(process.env.SystemRoot!, "System32", "where.exe"), join(folder, "ffplay.exe"));
-  else writeFileSync(join(folder, "ffplay"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  if (process.platform === "win32") copyFileSync(join(process.env.SystemRoot!, "System32", exe), join(folder, "ffplay.exe"));
+  else writeFileSync(join(folder, "ffplay"), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = `${folder}${delimiter}${path}`;
   try {
-    await oneChat("P", 14_000_000, async ({ run, answer, voice, spoken, state }) => {
+    await oneChat(code ? "P" : "Silent", code ? 14_000_000 : 24_000_000, async ({ run, answer, voice, spoken, state }) => {
       await run(2);
       voice("plays garbage");
       answer("1");
@@ -612,10 +616,10 @@ test("a player that stops with an error is reported", async () => {
       };
       await ended();
       // It ended before any sound, so it is tried twice more.
-      assert.doesNotMatch(state().problem, /stopped with an error/);
+      assert.doesNotMatch(state().problem, problem);
       for (const seconds of [6, 21]) await run(seconds), await ended();
       assert.equal(spoken.length, 3);
-      assert.match(state().problem, /stopped with an error/);
+      assert.match(state().problem, problem);
     });
   } finally {
     process.env.PATH = path;
