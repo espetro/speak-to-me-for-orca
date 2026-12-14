@@ -159,6 +159,7 @@ export const panelAway = () => Date.now() - panelSeen > PANEL_AWAY_MS;
 
 export function start(d: Deps) {
   deps = d;
+  startedAt = chatsAt = 0;
   d.log(`Speak to Me: started, settings ${prefs ? "loaded" : "not yet known"}`);
   timer ??= setInterval(() => void tick(), TICK_MS);
 }
@@ -172,7 +173,7 @@ export function stop() {
 const isReady = (r: Reply) => r.ready ?? r.done;
 
 type Chat = { id: string; epoch: string; title: string; home?: string };
-/** Chat id -> its revision when last read; chats not seen yet only count what they have as heard. */
+/** Chat id -> its revision when last read. */
 const seen = new Map<string, string>();
 /** Chats whose newest reply is not ready yet: looked at every tick until it is. */
 const pending = new Set<string>();
@@ -180,6 +181,8 @@ const pending = new Set<string>();
 const unreadable = new Set<string>();
 let chats: Chat[] = [];
 let chatsAt = 0;
+/** When the first check ran; what was asked before it counts as heard in a chat seen for the first time. */
+let startedAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
 const queue: { reply: Reply; chat: Chat; at: number; note?: string; asked?: number }[] = [];
@@ -226,6 +229,7 @@ function unwanted({ chat, reply, note }: (typeof queue)[number]): boolean {
 async function tick() {
   if (ticking || !deps || !prefs) return;
   ticking = true;
+  startedAt ||= Date.now();
   let trying: string | undefined;
   try {
     if (Date.now() - chatsAt > CHATS_MS) {
@@ -265,18 +269,20 @@ async function tick() {
       if (newest && !isReady(newest) && !newest.idle) pending.add(chat.id);
       else pending.delete(chat.id);
       for (const r of list) {
+        // A chat made since then can have its first answer before it is first seen here: that one is new.
+        const old = first && r.at <= startedAt;
         // Notes the agent finished while still working are read straight away, in order.
         const had = notesQueued.get(r.id) ?? 0;
         const notes = r.notes ?? [];
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
-          if (!first && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
+          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
             for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, note });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
         // Only replies to the person: a bot answering another agent's mail is not read out.
-        if (first || r.fromAgent) continue;
+        if (old || r.fromAgent) continue;
         const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note);
         if (at >= 0) queue.splice(at, 1);
         queue.push({ reply: r, chat, at: Date.now() });

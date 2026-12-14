@@ -283,6 +283,44 @@ test("skipping stops only the reply being read, and the next one waiting is read
   }
 });
 
+test("the first answer of a new chat is read even when it came before the chat was seen", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 6_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["K"];
+  const replies: Record<string, Reply[]> = { K: [{ ...reply("K", "1"), at: 5_000_000 }] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(ids.map((id) => [id, "1"])),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async (id) => replies[id].at(-1)!.at,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(8);
+    assert.equal(spoken.length, 0);
+    // One new chat, already answered, and an older one that only now comes into the list.
+    replies.L = [{ ...reply("L", "1"), at: Date.now() }];
+    replies.M = [{ ...reply("M", "1"), at: 5_500_000 }];
+    ids.push("L", "M");
+    await run(12);
+    assert.deepEqual(["K", "L", "M"].filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["L"]);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
 test("a word muted while a reply is being looked up keeps it silent", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 5_000_000 });
   const run = async (seconds: number) => {

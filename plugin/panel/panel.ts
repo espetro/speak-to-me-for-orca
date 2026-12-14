@@ -423,7 +423,7 @@ const shownText = (reply: Reply, whole: boolean) => {
   return whole ? text : text.replace(/\n\s*\n/g, "\n");
 };
 
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
 function ago(ms: number): string {
   if (!ms) return "";
   const seconds = Math.round((ms - Date.now()) / 1000);
