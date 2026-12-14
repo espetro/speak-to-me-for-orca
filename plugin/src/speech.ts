@@ -47,9 +47,15 @@ const HEX_ID = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi;
 /** Absolute or home paths with at least two segments, or relative ones ending in a file name. */
 const PATH = /(?<![\w/.:])(?:~|\.{1,2})?\/(?:[\w.@+-]+\/)+[\w.@+-]+\/?|\b(?:[\w@+-]+\/){2,}[\w.@+-]*\.\w{1,6}\b/g;
 const WINDOWS_PATH = /\b[a-z]:[\\/](?:[^\s\\/:*?"<>|`]+[\\/])*[^\s\\/:*?"<>|`,;)]*/gi;
-const LINK = /(!?)\[([^\]]*)\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()]*\))+)\)/g;
+const LINK = /(!?)\[([^\]]*)\]\((<[^>\n]*>|(?:[^()\s]|\([^()]*\))+)\)/g;
 /** "report.pdf", "#12" or an address: a link's words that only name the thing it opens. */
 const NAME_ONLY = /^(?:\S+\.\w{1,6}|\S*#\d+|https?:\S+|\S*[\\/]\S*)$/;
+/** "Open it", "PC에서 보기": words that only say to press. */
+const PRESS = /^(?:(?:open|view|see|show|preview|download|link|here)\b(?:\s+\S+){0,2}|.{0,20}(?:보기|열기|링크|여기|바로 ?가기|다운로드))$/i;
+/** A page served from this computer or the home network: "[phone](http://192.168.0.2:8000)". */
+const LOCAL = /^<?https?:\/\/(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\])/i;
+/** A link whose words are worth hearing even alone in a line, like "Note: [Refund policy](…)", is not one of these. */
+const pointless = (words: string, address: string) => !words || NAME_ONLY.test(words) || PRESS.test(words) || LOCAL.test(address);
 const ARROW = /[→←↑↓⇒➜➡►▶]\uFE0F?/gu;
 /** Emoji, without the few that are ordinary signs. */
 const EMOJI = /(?![©®™↔])\p{Extended_Pictographic}(?:[\uFE0F\u{1F3FB}-\u{1F3FF}]|\u200D\p{Extended_Pictographic})*/gu;
@@ -71,8 +77,7 @@ function onlyLinks(line: string): boolean {
   let found = false;
   const gone = () => ((found = true), " ");
   const left = line
-    // A longer title is worth hearing; a short one ("the docs") only says what to press.
-    .replace(LINK, (all, _image: string, words: string) => (NAME_ONLY.test(words.trim()) || words.trim().split(/\s+/).length <= 3 ? gone() : all))
+    .replace(LINK, (_all, _image: string, words: string, address: string) => (pointless(words.trim(), address) ? gone() : ` ${words} `))
     .replace(URL, gone)
     .replace(WINDOWS_PATH, gone)
     .replace(PATH, gone)

@@ -107,12 +107,15 @@ export function panelPulse(visible: boolean, next: Prefs | undefined) {
 export const readingNow = () => reading !== undefined;
 export const isMuted = () => muted;
 
-/** The panel started or stopped playing a reply: two voices at once help nobody. */
-export function panelPlays(id: string | undefined, finished = true) {
+/**
+ * The panel started or stopped playing a reply: two voices at once help nobody. `sounded` is false while its
+ * speech is still being made: if that fails, nothing was heard and the reply keeps its turn here.
+ */
+export function panelPlays(id: string | undefined, finished = true, sounded = true) {
   panelSounding = id !== undefined;
   if (id === undefined) return;
   stopReading();
-  if (finished) heard(id); // one still being written is read when it is done
+  if (finished && sounded) heard(id); // one still being written is read when it is done
 }
 /** A panel closed while it played says nothing more; its missing pulses do. */
 export const panelPlaying = () => panelSounding && Date.now() - panelPulsed < PANEL_AWAY_MS;
@@ -447,6 +450,7 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   /** Nothing was heard: try later if there are tries left, else say so in the status bar. */
   const unread = (error: Error) => {
     if (introducedNow) introduced.delete(reply.id);
+    if (error instanceof PlayerError && error.missing) return setProblem(error.message); // trying again would not install it
     if (!options.again?.()) setProblem(error.message);
   };
   stopReading();
@@ -493,13 +497,34 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
       if (introducedNow) introduced.delete(reply.id);
       return read(reply, { ...options, voice: undefined });
     }
-    if (!signal.aborted) stream ? setProblem((error as Error).message) : unread(error as Error);
+    if (!signal.aborted) stream && !(error instanceof PlayerError && !error.heard) ? setProblem((error as Error).message) : unread(error as Error);
     // Let the player finish what it already has and close; left open, it would wait for more forever.
     await stream?.end().catch(() => {});
   } finally {
     if (reading === controller) reading = undefined;
   }
 }
+
+/** afplay says nothing about its progress; ending sooner than this after it started, it had not begun to sound. */
+const SILENT_MS = 400;
+/** Whether a player has begun to sound. ffplay prints its clock: "nan" until then, then the seconds played. */
+function soundOf(child: ChildProcess): () => boolean {
+  const since = performance.now();
+  let sounded = false;
+  child.stderr?.on("data", (chunk) => (sounded ||= /(?:^|[\r\n])\s*\d+\.\d+ /.test(String(chunk))));
+  return () => (child.stderr ? sounded : performance.now() - since > SILENT_MS);
+}
+/** `heard`: some of it may have been heard, so it is not said again by itself. */
+class PlayerError extends Error {
+  heard: boolean;
+  missing: boolean;
+  constructor(message: string, heard: boolean, missing = false) {
+    super(message);
+    this.heard = heard;
+    this.missing = missing;
+  }
+}
+const stopped = (code: number, heard: boolean) => new PlayerError(`the player stopped with an error (${code})`, heard);
 
 /** Edge sends constant-bitrate MP3 (24 kHz, 48 kbit/s) ending in about a second of silence; cut it at whole frames. */
 const FRAME_BYTES = 144;
@@ -516,12 +541,15 @@ function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; durati
 /** For afplay, which reads no stream: what came in during one file plays together as the next. */
 function openFiles(signal: AbortSignal) {
   const waiting: Buffer[] = [];
+  let heardSome = false;
   let played = Promise.resolve();
   return {
     write(b: Buffer) {
       waiting.push(b);
       played = played.then(async () => {
-        if (!signal.aborted && waiting.length) await play(Buffer.concat(waiting.splice(0)), undefined, signal);
+        if (signal.aborted || !waiting.length) return;
+        await play(Buffer.concat(waiting.splice(0)), undefined, signal, "mp3", heardSome);
+        heardSome = true;
       });
       played.catch(() => {}); // reported by end()
     },
@@ -530,7 +558,7 @@ function openFiles(signal: AbortSignal) {
 }
 
 function openStream(signal: AbortSignal) {
-  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
+  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
   const pending: Buffer[] = [];
   let exe = 0;
   let ended = false;
@@ -540,14 +568,15 @@ function openStream(signal: AbortSignal) {
   const done = new Promise<void>((resolve, reject) => ((finished = resolve), (failed = reject)));
   done.catch(() => {}); // reported by end()
   const start = () => {
-    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     p = player = child;
+    const sounded = soundOf(child);
     child.stdin?.on("error", () => {});
-    child.on("exit", (code) => (code && !signal.aborted ? failed(new Error(`the player stopped with an error (${code})`)) : finished()));
+    child.on("exit", (code) => (code && !signal.aborted ? failed(stopped(code, sounded())) : finished()));
     child.on("error", () => {
       if (child.pid !== undefined) return; // it did start
       if (signal.aborted) return finished();
-      if (++exe >= FFPLAY.length) return failed(new Error("ffplay was not found"));
+      if (++exe >= FFPLAY.length) return failed(new PlayerError("ffplay was not found", false, true));
       // "ffplay" not on PATH: try the full path once, with what was written so far.
       start();
       for (const b of pending) p.stdin?.write(b);
@@ -583,7 +612,7 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
     for (const half of halves) {
       const wav = await half;
       if (signal.aborted) return;
-      await play(wav, undefined, signal, "wav");
+      await play(wav, undefined, signal, "wav", heardSome);
       if (signal.aborted) return;
       heardSome = true;
     }
@@ -591,35 +620,36 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
   } catch (error) {
     if (signal.aborted) return;
     deps?.log(`Speak to Me: Windows voice failed: ${(error as Error).message}`);
-    if (heardSome) setProblem((error as Error).message);
+    if (heardSome || (error instanceof PlayerError && error.heard)) setProblem((error as Error).message);
     else unread(error as Error);
   } finally {
     if (reading === controller) reading = undefined;
   }
 }
 
-async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
+async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3", heardBefore = false) {
   const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
-  const args = [...(MAC ? [] : ["-nodisp", "-autoexit", "-loglevel", "quiet"]), ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
+  const args = [...(MAC ? [] : ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats"]), ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
     await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
     for (const exe of MAC ? ["/usr/bin/afplay"] : FFPLAY) {
       if (signal.aborted) return; // stopped while the file was written
       const ok = await new Promise<boolean>((resolve, reject) => {
-        const p = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
+        const p = spawn(exe, args, { windowsHide: true, stdio: ["ignore", "ignore", MAC ? "ignore" : "pipe"] });
         player = p;
+        const sounded = soundOf(p);
         const onAbort = () => p.kill();
         signal.addEventListener("abort", onAbort, { once: true });
         p.on("error", () => resolve(false));
         p.on("exit", (code) => {
           signal.removeEventListener("abort", onAbort);
-          if (code && !signal.aborted) reject(new Error(`the player stopped with an error (${code})`));
+          if (code && !signal.aborted) reject(stopped(code, heardBefore || sounded()));
           else resolve(true);
         });
       });
       if (ok) return;
     }
-    throw new Error(`${MAC ? "afplay" : "ffplay"} was not found`);
+    throw new PlayerError(`${MAC ? "afplay" : "ffplay"} was not found`, heardBefore, true);
   } finally {
     player = undefined;
     unlink(file).catch(() => {});

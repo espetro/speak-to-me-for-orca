@@ -217,8 +217,8 @@ const activate: Activate = (orca) => {
   orca.panels.handle("replies", (input) => replies(input));
   orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
   orca.panels.handle("playing", (input) => {
-    const { id, finished } = (input ?? {}) as { id?: string; finished?: boolean };
-    bg.panelPlays(id, finished);
+    const { id, finished, sounded } = (input ?? {}) as { id?: string; finished?: boolean; sounded?: boolean };
+    bg.panelPlays(id, finished, sounded);
   });
   orca.panels.handle("bots", () => bots());
   orca.panels.handle("shortcuts", () => shortcuts());

@@ -527,6 +527,18 @@ test("a reply played by hand and stopped is not read again by itself", () =>
     assert.equal(spoken.length, 2);
   }));
 
+test("a reply the panel failed to play keeps its turn", () =>
+  oneChat("Q", 15_000_000, async ({ run, answer, spoken }) => {
+    await run(2);
+    answer("1");
+    background.panelPlays("chat:Q:1", true, false);
+    for (let i = 0; i < 3; i++) background.panelPulse(true, undefined), await run(2);
+    assert.equal(spoken.length, 0);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 1);
+  }));
+
 test("a reply is not read when the person asks again before its turn", () =>
   oneChat("N", 12_000_000, async ({ run, answer, ask, spoken }) => {
     await run(2);
@@ -567,12 +579,19 @@ test("a player that stops with an error is reported", async () => {
   const path = process.env.PATH;
   process.env.PATH = `${folder}${delimiter}${path}`;
   try {
-    await oneChat("P", 14_000_000, async ({ run, answer, voice, state }) => {
+    await oneChat("P", 14_000_000, async ({ run, answer, voice, spoken, state }) => {
       await run(2);
       voice("plays garbage");
       answer("1");
       await run(5);
-      for (let i = 0; i < 100 && background.readingNow(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      const ended = async () => {
+        for (let i = 0; i < 100 && background.readingNow(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      await ended();
+      // It ended before any sound, so it is tried twice more.
+      assert.doesNotMatch(state().problem, /stopped with an error/);
+      for (const seconds of [6, 21]) await run(seconds), await ended();
+      assert.equal(spoken.length, 3);
       assert.match(state().problem, /stopped with an error/);
     });
   } finally {

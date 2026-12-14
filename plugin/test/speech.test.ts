@@ -38,6 +38,19 @@ test("links are left out, and so are lines that hold nothing else", () => {
   assert.equal(speakable(md), "Both are fixed.\nThe card is ready.\nI put it in PR #6 and did not merge it.\nHow to write a plugin that reads aloud\nThe page is live.");
 });
 
+test("a link alone in a line is read when its words say something", () => {
+  const url = "https://example.com/a";
+  for (const [line, spoken] of [
+    [`주의: [환불 규정](${url})`, "주의: 환불 규정"],
+    [`설치: [필수 안내](${url})`, "설치: 필수 안내"],
+    [`Next: [Security update](${url})`, "Next: Security update"],
+    [`**최종 결과:** [합격](${url})`, "최종 결과: 합격"],
+    [`Done. [Refund policy](${url})`, "Done. Refund policy"],
+    [`[Open the page](${url})`, ""],
+    [`결과: [PC에서 보기](${url}) · [폰](http://192.168.0.2:1/)`, ""],
+  ]) assert.equal(speakable(line), spoken);
+});
+
 test("a line with chosen words is left out, the rest is read", () => {
   assert.equal(speakable("Done.\n\nHandoff updated. c?", { ...defaultRules, skipLines: ["handoff UPDATED"] }), "Done.");
 });

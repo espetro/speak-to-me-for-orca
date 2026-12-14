@@ -161,6 +161,10 @@ let state: "idle" | "loading" | "playing" | "paused" = "idle";
 let following = false;
 /** The reply the worker was last told this panel is playing. */
 let told: string | undefined;
+/** Its first sound came, or the person stopped it before that: it counts as heard. */
+let sounded = false;
+/** The bot's own voice failed for this reply, so the usual one reads the rest. */
+let fellBack = false;
 
 const wordHighlight = "Highlight" in window && CSS.highlights ? new Highlight() : undefined;
 if (wordHighlight) CSS.highlights.set("speak-word", wordHighlight);
@@ -187,7 +191,7 @@ function setState(next: typeof state) {
   ui.next.disabled = !active || index >= sentences.length - 1;
   const progress = active && sentences.length ? ((index + (next === "playing" ? 1 : 0)) / sentences.length) * 100 : 0;
   ui.progress.style.width = `${progress}%`;
-  if (next === "playing" || next === "paused") setStatus("");
+  if (next === "playing" || next === "paused") setStatus(fellBack ? "This bot's voice is not available. Reading in the usual one." : "");
   if (next === "loading") setStatus("Loading…");
   for (const card of cards.values()) {
     const mine = card.dataset.id === owner;
@@ -197,12 +201,22 @@ function setState(next: typeof state) {
   }
   if (switchShows !== playerBot()) renderVoiceSwitch();
   // The worker keeps quiet meanwhile, and does not read this reply again by itself.
-  const playing = sounding ? owner : undefined;
-  if (playing !== told) {
-    told = playing;
-    const reply = replies.find((r) => r.id === playing);
-    request("playing", playing ? { id: playing, finished: reply ? (reply.ready ?? reply.done) : true } : {}).catch(() => {});
-  }
+  tell(sounding ? owner : undefined);
+}
+
+function tell(id: string | undefined) {
+  const now = id && `${id} ${sounded}`;
+  if (now === told) return;
+  told = now;
+  const reply = replies.find((r) => r.id === id);
+  request("playing", id ? { id, sounded, finished: reply ? (reply.ready ?? reply.done) : true } : {}).catch(() => {});
+}
+
+/** Stopped by the person while still loading: they don't want it read by the worker a moment later. */
+function dismiss() {
+  if (state !== "loading" || sounded) return;
+  sounded = true;
+  tell(owner);
 }
 
 /** Draws `text` as clickable sentences inside `into`. */
@@ -248,14 +262,23 @@ async function make(text: string, { voice, rate, pitch, volume }: Settings, sign
 }
 
 function clip(i: number): Promise<Clip> {
-  const voice = voiceFor(ownerBot);
+  const own = voiceFor(ownerBot);
+  const voice = fellBack ? settings.voice : own;
   const { rate, pitch, volume } = settings;
   const key = [voice, rate, pitch, volume, sentences[i].text].join("|");
   let pending = cache.get(key);
   cache.delete(key);
   if (!pending) {
     const controller = new AbortController();
-    pending = make(sentences[i].text, { ...settings, voice }, controller.signal);
+    const text = sentences[i].text;
+    const mine = owner;
+    pending = make(text, { ...settings, voice }, controller.signal).catch(async (error) => {
+      // An offline voice never turns into an online one: that would send the text out.
+      if (voice === settings.voice || isWin(voice) || controller.signal.aborted) throw error;
+      const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
+      if (owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
+      return usual;
+    });
     inflight.set(key, { index: i, controller });
     pending.catch(() => cache.delete(key)).finally(() => inflight.get(key)?.controller === controller && inflight.delete(key));
   }
@@ -288,6 +311,7 @@ function sound() {
   };
   startedAt = context.currentTime - offset;
   source.start(0, offset, Math.max(0, playing.length - offset));
+  sounded = true;
   setState("playing");
   if (!following) {
     following = true;
@@ -373,6 +397,7 @@ function dropLeftover() {
 
 function stop() {
   if (state === "idle") return;
+  dismiss();
   finish();
   ui.progress.style.width = "0%";
 }
@@ -385,6 +410,7 @@ function start(i = 0) {
 }
 
 function pause() {
+  dismiss();
   if (state === "loading") generation++;
   else if (node) {
     offset = context.currentTime - startedAt;
@@ -404,6 +430,7 @@ function resume() {
 function load_(id: string, text: string, into: HTMLElement): boolean {
   stop();
   owner = id;
+  sounded = fellBack = false;
   ownerBot = shownBot;
   stageText(text, into);
   if (!sentences.length) {
@@ -721,6 +748,7 @@ function setSettings(patch: Partial<Settings>) {
   renderSettings();
   void pulse(); // the worker reads with these settings from here on
   const audible = (["rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]) || voiceFor(ownerBot, before) !== voiceFor(ownerBot);
+  if (voiceFor(ownerBot, before) !== voiceFor(ownerBot) || before.voice !== settings.voice) fellBack = false;
   if (audible) cancel();
   if (audible && (state === "playing" || state === "loading")) play(index);
   else if (audible && state === "paused") current = undefined;
@@ -893,13 +921,15 @@ function renderBotVoices() {
   const own = Object.keys(settings.botVoices);
   const others = bots.filter((bot) => !own.includes(bot.folder));
   $("bot-voices-group").hidden = !bots.length && !own.length;
-  const key = JSON.stringify([own.map(botTitle), others, voiceList.length, ui.voice.options.length]);
+  const key = JSON.stringify([own.map(botTitle), others, [...ui.voice.options].map((o) => [o.value, o.text])]);
   if (key !== botRows) {
     botRows = key;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset.bot;
     const add = $<HTMLSelectElement>("bot-voice");
     add.replaceChildren(new Option(others.length ? "Add a bot…" : "No more bots", ""), ...others.map((bot) => new Option(bot.name, bot.folder)));
     add.disabled = !others.length;
     $("bot-voices").replaceChildren(...own.map(botVoiceRow));
+    if (focused) $("bot-voices").querySelector<HTMLElement>(`select[data-bot="${CSS.escape(focused)}"]`)?.focus();
   }
   for (const select of $("bot-voices").querySelectorAll("select")) {
     const voice = settings.botVoices[select.dataset.bot!];
