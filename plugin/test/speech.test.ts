@@ -26,6 +26,7 @@ test("links are left out, and so are lines that hold nothing else", () => {
   const md = [
     "Both are fixed.",
     "Preview: http://localhost:8094/market/ (phone)",
+    "[Market card draft](http://100.96.100.99:8094/market/)", // Tailscale
     "- PC: [localhost](http://localhost:1/a)",
     "[shot_1.png](file:///C:/a/shot_1.png), [shot_2.png](file:///C:/a/shot_2.png) [→](file:///C:/a/)",
     "The card is ready. [On this PC](http://localhost:1/a) · [on a phone](http://192.168.0.2:1/a)",

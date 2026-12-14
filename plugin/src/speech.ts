@@ -54,7 +54,7 @@ const NAME_ONLY = /^(?:\S+\.\w{1,6}|\S*#\d+|https?:\S+|\S*[\\/]\S*)$/;
 const PRESS =
   /^(?:(?:open|view|see|show|preview|download|click)(?: (?:it|this|here|now|(?:the )?(?:file|page|link|preview|folder|image|pdf|site)))?|link|here|.{0,20}(?:보기|열기|링크|여기|바로 ?가기|다운로드))$/i;
 /** A page served from this computer or the home network: "[phone](http://192.168.0.2:8000)". */
-const LOCAL = /^<?https?:\/\/(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|\[::1\])(?=[:/?#>]|$)/i;
+const LOCAL = /^<?https?:\/\/(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d+){2}|\[::1\])(?=[:/?#>]|$)/i;
 /** A link whose words are worth hearing even alone in a line, like "Note: [Refund policy](…)", is not one of these. */
 const pointless = (words: string, address: string) => !words || NAME_ONLY.test(words) || PRESS.test(words) || LOCAL.test(address);
 const ARROW = /[→←↑↓⇒➜➡►▶]\uFE0F?/gu;
