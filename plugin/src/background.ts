@@ -316,7 +316,8 @@ async function tick() {
     if (muted) return void (queue.length = 0);
     if (reading || !queue.includes(next)) return;
     remove();
-    if (wroteAgain) return;
+    // Asked again: the bot or a word may have been muted during the lookups.
+    if (wroteAgain || unwanted({ ...next, reply })) return;
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
     introduced.add(reply.id);

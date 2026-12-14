@@ -283,6 +283,47 @@ test("skipping stops only the reply being read, and the next one waiting is read
   }
 });
 
+test("a word muted while a reply is being looked up keeps it silent", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 5_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["J", "1"]]);
+  let replies: Reply[] = [];
+  let looked = false;
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:J", epoch: "e", title: "J" }],
+    revisions: async () => new Map(revisions),
+    chatReplies: async () => replies,
+    lastAsked: async () => 1,
+    pulse: async () => {
+      looked = true;
+      background.panelPulse(false, { ...(prefs as object), mutedWords: ["answer"] } as never);
+      return { conversationId: null, fingerprint: "" };
+    },
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    replies = [reply("J", "1")];
+    revisions.set("J", "2");
+    await run(8);
+    assert.ok(looked);
+    assert.deepEqual(spoken, []);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
 test("muted bots and words stay silent, and the others are still read", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 4_000_000 });
   const run = async (seconds: number) => {

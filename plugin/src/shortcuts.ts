@@ -40,9 +40,13 @@ export function shortcuts(file = FILE) {
     // An unreadable file: Orca uses the defaults too.
   }
   const current = Object.fromEntries(COMMANDS.map((c) => [c, inUse(set, c)])) as Record<Command, string>;
-  const taken = new Set(Object.entries(set).filter(([action]) => !COMMANDS.some((c) => id(c) === action)).flatMap(([, value]) => keysOf(value)));
+  // Keys given to anything else, and any beyond the first of this plugin's own commands (the first is in `current`).
+  const own = new Set(COMMANDS.map(id));
+  const taken = new Set(Object.entries(set).flatMap(([action, value]) => keysOf(value).slice(own.has(action) ? 1 : 0)));
   return {
     current,
+    /** The default keys that can be picked again. */
+    defaults: Object.values(DEFAULTS).filter((key) => !taken.has(key)) as string[],
     // The free keys were checked on Windows only.
     groups: process.platform === "win32" ? FREE.map(({ group, keys }) => ({ group, keys: keys.filter((key) => !taken.has(key)) })) : [],
   };
@@ -52,8 +56,8 @@ export function shortcuts(file = FILE) {
 export function setShortcut(command: string, key: string, file = FILE) {
   if (!COMMANDS.includes(command as Command)) throw new Error("Unknown shortcut.");
   const mine = command as Command;
-  const { current, groups } = shortcuts(file);
-  const allowed = !key || key === DEFAULTS[mine] || groups.some((g) => g.keys.includes(key));
+  const { current, defaults, groups } = shortcuts(file);
+  const allowed = !key || (key === DEFAULTS[mine] && defaults.includes(key)) || groups.some((g) => g.keys.includes(key));
   if (!allowed || (key && COMMANDS.some((c) => c !== mine && current[c] === key))) throw new Error(`${label(key)} is already used.`);
   let document: Json;
   try {

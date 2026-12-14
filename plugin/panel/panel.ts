@@ -333,6 +333,15 @@ function finish() {
   setStatus("");
   ui.progress.style.width = "0%";
   context.suspend();
+  dropLeftover();
+}
+
+/** A reply of another chat stays only while it is read; then Play means this chat again. */
+function dropLeftover() {
+  if (!owner || state !== "idle" || replies.some((r) => r.id === owner)) return;
+  cards.get(owner)?.remove();
+  cards.delete(owner);
+  owner = undefined;
 }
 
 function stop() {
@@ -567,12 +576,15 @@ async function listConversations(force = false) {
 }
 
 let pulsing = false;
+/** Asked for while one was under way: settings may have changed since it was sent. */
+let pulseAgain = false;
 /** The error the last pulse put in the status line; the next one that works takes it away. */
 let pulseError = "";
 async function pulse() {
   // Keeps checking while the panel is hidden behind another tab, so replies are still read aloud.
-  if (pulsing) return;
+  if (pulsing) return void (pulseAgain = true);
   pulsing = true;
+  pulseAgain = false;
   try {
     const { conversationId, fingerprint, how, muted } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean }>("pulse", {
       conversationId: CURRENT,
@@ -602,6 +614,7 @@ async function pulse() {
       shownFingerprint = "";
       if (owner && !replies.some((r) => r.id === owner)) stop();
       replies = [];
+      dropLeftover();
       for (const [id, card] of cards) if (id !== owner) (card.remove(), cards.delete(id));
       renderGuess();
     }
@@ -620,6 +633,7 @@ async function pulse() {
     setStatus((pulseError = errorText(error)), true);
   } finally {
     pulsing = false;
+    if (pulseAgain) void pulse();
   }
 }
 
@@ -674,6 +688,7 @@ function setSettings(patch: Partial<Settings>) {
   settings = { ...settings, ...patch, rules: { ...settings.rules, ...(patch.rules ?? {}) } };
   save("settings", settings);
   renderSettings();
+  void pulse(); // the worker reads with these settings from here on
   const audible = (["voice", "rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]);
   if (audible) cancel();
   if (audible && (state === "playing" || state === "loading")) play(index);
@@ -828,11 +843,11 @@ $<HTMLInputElement>("mute-word").addEventListener("change", (e) => {
 
 // ---------- shortcuts ----------
 
-type Shortcuts = { current: Record<Command, string>; groups: { group: string; keys: string[] }[] };
+type Shortcuts = { current: Record<Command, string>; defaults: string[]; groups: { group: string; keys: string[] }[] };
 const pickers = [...document.querySelectorAll<HTMLSelectElement>("[data-shortcut]")];
 
 /** Each list holds the keys Orca leaves free, without the ones the other two use. */
-function showShortcuts({ current, groups }: Shortcuts) {
+function showShortcuts({ current, defaults, groups }: Shortcuts) {
   for (const picker of pickers) {
     const mine = picker.dataset.shortcut as Command;
     const others = Object.entries(current).flatMap(([command, key]) => (command === mine ? [] : [key]));
@@ -842,8 +857,8 @@ function showShortcuts({ current, groups }: Shortcuts) {
       element.append(...keys.filter((key) => !others.includes(key)).map((key) => new Option(keyLabel(key), key)));
       return element;
     });
-    // The key in use and the default stay on offer even when they are not in the free list.
-    const extra = [...new Set([current[mine], DEFAULTS[mine]])].filter((key) => key && !others.includes(key) && !groups.some((g) => g.keys.includes(key)));
+    // The key in use stays on offer even when it is not in the free list, and so does the default unless something else took it.
+    const extra = [...new Set([current[mine], ...defaults.filter((key) => key === DEFAULTS[mine])])].filter((key) => key && !others.includes(key) && !groups.some((g) => g.keys.includes(key)));
     picker.replaceChildren(...extra.map((key) => new Option(keyLabel(key), key)), ...groupElements, new Option("None", ""));
     picker.value = current[mine];
     picker.disabled = !groups.length;

@@ -30,6 +30,15 @@ test("a shortcut picked in the panel is saved beside what is already in Orca's f
   assert.deepEqual([after.keybindings, after.platforms.darwin], [saved.keybindings, saved.platforms.darwin]);
 });
 
+test("a default key given to something else, or a second key of a sibling, is not accepted", windows, () => {
+  const file = join(folder(), "keybindings.json");
+  const own = "plugin:impinethanku.speak-to-me/speakToMe.";
+  writeFileSync(file, JSON.stringify({ keybindings: { "tab.rename": ["Ctrl+M"], [`${own}toggleAutoRead`]: ["Ctrl+Q"], [`${own}skip`]: ["Ctrl+F8", "Ctrl+F9"] } }));
+  assert.ok(!shortcuts(file).defaults.includes("Ctrl+M"));
+  assert.throws(() => setShortcut("toggleAutoRead", "Ctrl+M", file), /already used/);
+  assert.throws(() => setShortcut("toggleAutoRead", "Ctrl+F9", file), /already used/);
+});
+
 test("a shortcut file that cannot be read is left alone", windows, () => {
   const file = join(folder(), "keybindings.json");
   writeFileSync(file, "{ broken");
