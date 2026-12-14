@@ -57,6 +57,15 @@
         <button id="tuning-reset" class="link" type="button">Reset speed, pitch and volume</button>
       </div>
 
+      <div id="bot-voices-group" class="group" hidden>
+        <h2>Voices for bots</h2>
+        <div class="rows">
+          <div id="bot-voices" class="rows" role="group" aria-label="Bots with their own voice"></div>
+          <div class="row"><label for="bot-voice">Bots</label><span class="select"><select id="bot-voice"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></div>
+        </div>
+        <p class="help">Everything else is read in the voice above. Speed, pitch and volume are shared.</p>
+      </div>
+
       <div class="group">
         <h2>Reading</h2>
         <div class="rows">
@@ -81,19 +90,21 @@
           <label class="row"><span>One-line commands</span><input id="rule-shortCode" class="switch" type="checkbox" role="switch" /></label>
           <label class="row"><span>Links</span>
             <span class="select"><select id="rule-links">
+              <option value="skip">Skip them</option>
               <option value="domain">Website</option>
               <option value="read">Full address</option>
-              <option value="skip">Skip them</option>
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
           </label>
           <label class="row"><span>File paths</span>
             <span class="select"><select id="rule-paths">
               <option value="name">File name</option>
               <option value="read">Full path</option>
+              <option value="skip">Skip them</option>
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
           </label>
           <label class="row"><span>Commit hashes, IDs</span>
             <span class="select"><select id="rule-ids">
+              <option value="skip">Skip them</option>
               <option value="mention">Say "an ID"</option>
               <option value="read">Read them out</option>
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
@@ -113,10 +124,12 @@
         <div class="rows">
           <div class="row"><label for="mute-bot">Bots</label><span class="select"><select id="mute-bot"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></div>
           <div id="muted-bots" class="tags" role="group" aria-label="Bots not read aloud"></div>
-          <div class="row"><label for="mute-word">Words</label><input id="mute-word" type="text" name="word" autocomplete="off" spellcheck="false" placeholder="Add a word…" /></div>
-          <div id="muted-words" class="tags" role="group" aria-label="Words not read aloud"></div>
+          <div class="row"><label for="mute-word">Replies with</label><input id="mute-word" type="text" name="word" autocomplete="off" spellcheck="false" placeholder="Add words…" /></div>
+          <div id="muted-words" class="tags" role="group" aria-label="Words whose replies are not read aloud"></div>
+          <div class="row"><label for="skip-line">Lines with</label><input id="skip-line" type="text" name="line" autocomplete="off" spellcheck="false" placeholder="Add words…" /></div>
+          <div id="skipped-lines" class="tags" role="group" aria-label="Words whose lines are left out"></div>
         </div>
-        <p class="help">Replies from these bots, or with these words in them, stay silent. You can still play them yourself.</p>
+        <p class="help">Replies from these bots, or with these words, stay silent unless you play them. With "Lines with", only that line is left out.</p>
       </div>
 
       <div class="group">

@@ -26,6 +26,8 @@ const LIST_MS = 15_000;
 
 const defaults = {
   voice: "en-US-AvaMultilingualNeural",
+  /** Bot folder name -> the voice for that bot's replies, instead of `voice`. */
+  botVoices: {} as Record<string, string>,
   /** Percent relative to the voice's normal speed. */
   rate: 0,
   /** Hz relative to the voice's normal pitch. */
@@ -92,6 +94,14 @@ if (perVoice) {
   save("settings", settings);
 }
 
+// One time: links and IDs are left out unless asked for. What was saved before was the old default.
+if (!load("rulesPatched", false)) {
+  const { links, ids } = settings.rules;
+  settings.rules = { ...settings.rules, links: links === "domain" ? "skip" : links, ids: ids === "mention" ? "skip" : ids };
+  save("settings", settings);
+  save("rulesPatched", true);
+}
+
 // One time: start at 1.25x speed (the Speed setting still changes it).
 if (!load("speedPatched", false)) {
   if (!settings.rate) {
@@ -134,6 +144,12 @@ let spans: HTMLSpanElement[] = [];
 let stage: HTMLElement | undefined;
 /** What is loaded: a reply id, or undefined. */
 let owner: string | undefined;
+/** The bot (folder name) whose reply is loaded, and the one whose chat is shown. */
+let ownerBot: string | undefined;
+let shownBot: string | undefined;
+/** The bot the player is about: the one being read, else the one shown. */
+const playerBot = () => (state === "idle" ? shownBot : ownerBot);
+const voiceFor = (bot: string | undefined, from = settings) => (bot && from.botVoices[bot]) || from.voice;
 let index = 0;
 /** Bumped on every seek or stop, so work started for an earlier position knows it is stale. */
 let generation = 0;
@@ -143,6 +159,8 @@ let startedAt = 0;
 let offset = 0;
 let state: "idle" | "loading" | "playing" | "paused" = "idle";
 let following = false;
+/** The reply the worker was last told this panel is playing. */
+let told: string | undefined;
 
 const wordHighlight = "Highlight" in window && CSS.highlights ? new Highlight() : undefined;
 if (wordHighlight) CSS.highlights.set("speak-word", wordHighlight);
@@ -176,6 +194,14 @@ function setState(next: typeof state) {
     card.classList.toggle("active", mine && active);
     card.classList.toggle("sounding", mine && sounding);
     card.querySelector(".play")?.setAttribute("aria-label", mine && sounding ? "Pause this reply" : "Play this reply");
+  }
+  if (switchShows !== playerBot()) renderVoiceSwitch();
+  // The worker keeps quiet meanwhile, and does not read this reply again by itself.
+  const playing = sounding ? owner : undefined;
+  if (playing !== told) {
+    told = playing;
+    const reply = replies.find((r) => r.id === playing);
+    request("playing", playing ? { id: playing, finished: reply ? (reply.ready ?? reply.done) : true } : {}).catch(() => {});
   }
 }
 
@@ -222,13 +248,14 @@ async function make(text: string, { voice, rate, pitch, volume }: Settings, sign
 }
 
 function clip(i: number): Promise<Clip> {
-  const { voice, rate, pitch, volume } = settings;
+  const voice = voiceFor(ownerBot);
+  const { rate, pitch, volume } = settings;
   const key = [voice, rate, pitch, volume, sentences[i].text].join("|");
   let pending = cache.get(key);
   cache.delete(key);
   if (!pending) {
     const controller = new AbortController();
-    pending = make(sentences[i].text, settings, controller.signal);
+    pending = make(sentences[i].text, { ...settings, voice }, controller.signal);
     inflight.set(key, { index: i, controller });
     pending.catch(() => cache.delete(key)).finally(() => inflight.get(key)?.controller === controller && inflight.delete(key));
   }
@@ -377,6 +404,7 @@ function resume() {
 function load_(id: string, text: string, into: HTMLElement): boolean {
   stop();
   owner = id;
+  ownerBot = shownBot;
   stageText(text, into);
   if (!sentences.length) {
     setStatus("Nothing to read in that.");
@@ -586,7 +614,7 @@ async function pulse() {
   pulsing = true;
   pulseAgain = false;
   try {
-    const { conversationId, fingerprint, how, muted } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean }>("pulse", {
+    const { conversationId, fingerprint, how, muted, bot } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string }>("pulse", {
       conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
@@ -599,12 +627,15 @@ async function pulse() {
         mutedBots: settings.mutedBots,
         mutedWords: settings.mutedWords,
         voice: settings.voice,
+        botVoices: settings.botVoices,
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
         volume: signed(settings.volume, "%"),
       },
     });
     if (typeof muted === "boolean") $<HTMLInputElement>("autoRead").checked = !muted;
+    shownBot = bot;
+    if (switchShows !== playerBot()) renderVoiceSwitch();
     if (how !== shownHow) {
       shownHow = how;
       renderGuess();
@@ -689,7 +720,7 @@ function setSettings(patch: Partial<Settings>) {
   save("settings", settings);
   renderSettings();
   void pulse(); // the worker reads with these settings from here on
-  const audible = (["voice", "rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]);
+  const audible = (["rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]) || voiceFor(ownerBot, before) !== voiceFor(ownerBot);
   if (audible) cancel();
   if (audible && (state === "playing" || state === "loading")) play(index);
   else if (audible && state === "paused") current = undefined;
@@ -734,13 +765,16 @@ function renderSettings() {
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
   const win = isWin(settings.voice);
   $("voice-note").textContent = win
-    ? "Runs on this computer. Nothing you hear is sent anywhere."
+    ? Object.values(settings.botVoices).some((voice) => !isWin(voice))
+      ? "Runs on this computer. Replies from bots with an online voice are sent to Microsoft."
+      : "Runs on this computer. Nothing you hear is sent anywhere."
     : "Online voice: the text you hear is sent to Microsoft.";
   const pitch = $<HTMLInputElement>("pitch");
   pitch.disabled = win;
   pitch.title = win ? "Windows voices don't support pitch" : "";
   renderFavourites();
   renderMuted();
+  renderBotVoices();
 }
 
 $("presets").append(
@@ -792,6 +826,7 @@ async function loadBots() {
   try {
     bots = await request<typeof bots>("bots");
     renderMuted();
+    renderBotVoices();
   } catch (error) {
     setStatus(errorText(error), true);
   }
@@ -818,27 +853,93 @@ function tags(box: HTMLElement, items: { value: string; text: string }[], remove
   );
 }
 
+const botTitle = (folder: string) => bots.find((bot) => bot.folder === folder)?.name ?? folder;
+
 function renderMuted() {
   const { mutedBots, mutedWords } = settings;
   const others = bots.filter((bot) => !mutedBots.includes(bot.folder));
   const select = $<HTMLSelectElement>("mute-bot");
   select.replaceChildren(new Option(others.length ? "Add a bot…" : "No more bots", ""), ...others.map((bot) => new Option(bot.name, bot.folder)));
   select.disabled = !others.length;
-  const nameOfBot = (folder: string) => bots.find((bot) => bot.folder === folder)?.name ?? folder;
-  tags($("muted-bots"), mutedBots.map((value) => ({ value, text: nameOfBot(value) })), (value) => setSettings({ mutedBots: settings.mutedBots.filter((x) => x !== value) }));
+  tags($("muted-bots"), mutedBots.map((value) => ({ value, text: botTitle(value) })), (value) => setSettings({ mutedBots: settings.mutedBots.filter((x) => x !== value) }));
   tags($("muted-words"), mutedWords.map((value) => ({ value, text: value })), (value) => setSettings({ mutedWords: settings.mutedWords.filter((x) => x !== value) }));
+  const skipLines = settings.rules.skipLines ?? [];
+  tags($("skipped-lines"), skipLines.map((value) => ({ value, text: value })), (value) => setSkipLines(skipLines.filter((x) => x !== value)));
 }
+const setSkipLines = (skipLines: string[]) => setSettings({ rules: { ...settings.rules, skipLines } });
 
 $<HTMLSelectElement>("mute-bot").addEventListener("change", (e) => {
   const folder = (e.target as HTMLSelectElement).value;
   if (folder) setSettings({ mutedBots: [...settings.mutedBots, folder] });
 });
 // "change" comes with Enter and when the box is left, never in the middle of composing a Korean or Japanese word.
-$<HTMLInputElement>("mute-word").addEventListener("change", (e) => {
-  const input = e.target as HTMLInputElement;
-  const word = input.value.trim();
-  input.value = "";
-  if (word && !settings.mutedWords.some((x) => x.toLowerCase() === word.toLowerCase())) setSettings({ mutedWords: [...settings.mutedWords, word] });
+function wordBox(id: string, list: () => string[], store: (words: string[]) => void) {
+  $<HTMLInputElement>(id).addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const word = input.value.trim();
+    input.value = "";
+    if (word && !list().some((x) => x.toLowerCase() === word.toLowerCase())) store([...list(), word]);
+  });
+}
+wordBox("mute-word", () => settings.mutedWords, (mutedWords) => setSettings({ mutedWords }));
+wordBox("skip-line", () => settings.rules.skipLines ?? [], setSkipLines);
+
+// ---------- a voice for each bot ----------
+
+let botRows = "";
+
+/** One row per bot with its own voice. Rebuilt only when the bots or voices on offer change, so a list in use keeps the keyboard. */
+function renderBotVoices() {
+  const own = Object.keys(settings.botVoices);
+  const others = bots.filter((bot) => !own.includes(bot.folder));
+  $("bot-voices-group").hidden = !bots.length && !own.length;
+  const key = JSON.stringify([own.map(botTitle), others, voiceList.length, ui.voice.options.length]);
+  if (key !== botRows) {
+    botRows = key;
+    const add = $<HTMLSelectElement>("bot-voice");
+    add.replaceChildren(new Option(others.length ? "Add a bot…" : "No more bots", ""), ...others.map((bot) => new Option(bot.name, bot.folder)));
+    add.disabled = !others.length;
+    $("bot-voices").replaceChildren(...own.map(botVoiceRow));
+  }
+  for (const select of $("bot-voices").querySelectorAll("select")) {
+    const voice = settings.botVoices[select.dataset.bot!];
+    if (!voice) continue;
+    if (![...select.options].some((o) => o.value === voice)) select.prepend(new Option(`${voice} (not available)`, voice));
+    select.value = voice;
+  }
+}
+
+function botVoiceRow(folder: string): HTMLElement {
+  const name = botTitle(folder);
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<span class="bot-name"></span><div class="voice-pick"><span class="select"><select></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span><button type="button" class="icon-button">${CROSS}</button></div>`;
+  const label = row.querySelector<HTMLElement>(".bot-name")!;
+  label.textContent = label.title = name;
+  const select = row.querySelector("select")!;
+  select.dataset.bot = folder;
+  select.setAttribute("aria-label", `Voice for ${name}`);
+  select.append(...[...ui.voice.children].map((group) => group.cloneNode(true)));
+  select.addEventListener("change", () => {
+    setSettings({ botVoices: { ...settings.botVoices, [folder]: select.value } });
+    hear(350, select.value);
+  });
+  const remove = row.querySelector("button")!;
+  remove.title = `Read ${name} in the usual voice`;
+  remove.setAttribute("aria-label", remove.title);
+  remove.addEventListener("click", () => {
+    const { [folder]: _gone, ...botVoices } = settings.botVoices;
+    setSettings({ botVoices });
+    $("bot-voice").focus();
+  });
+  return row;
+}
+
+$<HTMLSelectElement>("bot-voice").addEventListener("change", (e) => {
+  const folder = (e.target as HTMLSelectElement).value;
+  if (!folder) return;
+  setSettings({ botVoices: { ...settings.botVoices, [folder]: settings.voice } });
+  $("bot-voices").querySelector<HTMLElement>(`select[data-bot="${CSS.escape(folder)}"]`)?.focus();
 });
 
 // ---------- shortcuts ----------
@@ -921,9 +1022,9 @@ function hear(delay = 350, voice = settings.voice) {
     }
   }, delay);
 }
-// Favourites and the "Don't read" lists survive a reset: they are collections, not settings to undo.
+// Favourites, bot voices and the "Don't read" lists survive a reset: they are collections, not settings to undo.
 ui.reset.addEventListener("click", () =>
-  setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords }),
+  setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, botVoices: settings.botVoices, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords }),
 );
 $("tuning-reset").addEventListener("click", () => {
   setSettings({ ...NEUTRAL });
@@ -1054,6 +1155,9 @@ function dragHandle(tile: HTMLElement, label: string): HTMLElement {
 
 const MANAGE = "__manage__";
 
+/** The bot the voice switch was last drawn for; the voice it shows and changes is that bot's when it has its own. */
+var switchShows: string | undefined;
+
 /** Favourites in their order; the voice in use is added on top when it isn't one of them. */
 function renderVoiceSwitch() {
   const select = $<HTMLSelectElement>("voice-switch");
@@ -1061,24 +1165,30 @@ function renderVoiceSwitch() {
     const v = voiceList.find((x) => x.ShortName === short);
     return v ? nameOf(v) : short;
   };
-  const shorts = settings.favourites.includes(settings.voice) ? settings.favourites : [settings.voice, ...settings.favourites];
+  switchShows = playerBot();
+  const inUse = voiceFor(switchShows);
+  const own = switchShows !== undefined && switchShows in settings.botVoices;
+  select.parentElement!.title = own ? `Switch voice for ${botTitle(switchShows!)}` : "Switch voice";
+  const shorts = settings.favourites.includes(inUse) ? settings.favourites : [inUse, ...settings.favourites];
   const options = shorts.map((short) => new Option(label(short), short));
   options.push(new Option(settings.favourites.length ? "Manage favourites…" : "Add favourite voices…", MANAGE));
   select.replaceChildren(...options);
-  select.value = settings.voice;
+  select.value = inUse;
 }
 
 $<HTMLSelectElement>("voice-switch").addEventListener("change", (event) => {
   const select = event.target as HTMLSelectElement;
   if (select.value === MANAGE) {
-    select.value = settings.voice;
+    select.value = voiceFor(switchShows);
     $("open-settings").click();
     ui.voice.focus();
     return;
   }
-  setSettings({ voice: select.value });
+  const bot = switchShows;
+  const voice = select.value;
+  setSettings(bot !== undefined && bot in settings.botVoices ? { botVoices: { ...settings.botVoices, [bot]: voice } } : { voice });
   // While a reply plays it carries on in the new voice; otherwise say hello in it.
-  hear(0);
+  hear(0, voice);
 });
 
 // ---------- voices ----------

@@ -142,6 +142,22 @@ h2 {
   grid-template-columns: 128px minmax(0, 1fr);
 }
 
+/* A voice name needs the room more than a bot name does. */
+#bot-voices-group .row {
+  grid-template-columns: min(128px, 32%) minmax(0, 1fr);
+}
+
+/* Its cross ends where the lists below do. */
+#bot-voices .icon-button {
+  margin-right: -8px;
+}
+
+.bot-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .autoread {
   display: flex;
   align-items: center;
