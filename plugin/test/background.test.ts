@@ -547,15 +547,19 @@ test("a reply the panel failed to play keeps its turn", () =>
     await run(20);
     assert.equal(spoken.length, 3);
     // Back from being away, it still plays: no second voice, and nothing new is read meanwhile.
-    background.panelPulse(true, undefined, true);
+    const loading = { id: "chat:Q:1", finished: true, sounded: false };
+    background.panelPulse(true, undefined, loading);
     assert.equal(background.readingNow(), false);
-    background.panelPlays(undefined);
+    // Its message that it stopped was missed; the next pulse says it.
+    background.panelPulse(true, undefined, {});
+    await run(9);
+    assert.equal(spoken.length, 4);
     // This time the panel did play it.
     background.panelPlays("chat:Q:1", true, false);
     background.panelPlays("chat:Q:1", true, true);
     background.panelPlays(undefined);
     await run(9);
-    assert.equal(spoken.length, 3);
+    assert.equal(spoken.length, 4);
   }));
 
 test("a reply is not read when the person asks again before its turn", () =>

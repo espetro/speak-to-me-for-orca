@@ -89,14 +89,14 @@ let player: ChildProcess | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Called on every panel pulse. */
-export function panelPulse(visible: boolean, next: Prefs | undefined, sounding = false) {
+/** What the panel is playing; undefined for nothing. */
+export type Playing = { id?: string; finished?: boolean; sounded?: boolean };
+
+export function panelPulse(visible: boolean, next: Prefs | undefined, playing?: Playing) {
   panelPulsed = Date.now();
   if (visible) panelSeen = Date.now();
-  // It was away long enough to be given up on, and plays again.
-  if (sounding && !panelSounding) {
-    panelSounding = true;
-    stopReading();
-  }
+  // The same as its own message said, in case that one was missed or the panel was given up on.
+  if (playing) panelPlays(playing.id, playing.finished, playing.sounded);
   if (next && JSON.stringify(next) !== JSON.stringify(prefs)) {
     const first = !prefs;
     prefs = next;

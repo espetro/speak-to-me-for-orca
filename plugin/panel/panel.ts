@@ -208,9 +208,17 @@ function tell(id: string | undefined) {
   const now = id && `${id} ${sounded}`;
   if (now === told) return;
   told = now;
-  const reply = replies.find((r) => r.id === id);
-  request("playing", id ? { id, sounded, finished: reply ? (reply.ready ?? reply.done) : true } : {}).catch(() => {});
+  toldFinished = !!id && finishedReply(id);
+  request("playing", describe(id)).catch(() => {});
 }
+/** Once another chat is shown its replies are gone from the list; what was known then still holds. */
+let toldFinished = false;
+const finishedReply = (id: string) => {
+  const reply = replies.find((r) => r.id === id);
+  return reply ? (reply.ready ?? reply.done) : toldFinished;
+};
+const describe = (id: string | undefined): Record<string, string | boolean> => (id ? { id, sounded, finished: finishedReply(id) } : {});
+const playingNow = () => describe(state === "playing" || state === "loading" ? owner : undefined);
 
 /** Stopped by the person while still loading: they don't want it read by the worker a moment later. */
 function dismiss() {
@@ -646,7 +654,7 @@ async function pulse() {
       conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
-      sounding: state === "playing" || state === "loading",
+      playing: playingNow(),
       prefs: {
         autoRead: settings.autoRead,
         wanted: CURRENT,

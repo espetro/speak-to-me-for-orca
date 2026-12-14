@@ -217,7 +217,7 @@ const activate: Activate = (orca) => {
   orca.panels.handle("replies", (input) => replies(input));
   orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
   orca.panels.handle("playing", (input) => {
-    const { id, finished, sounded } = (input ?? {}) as { id?: string; finished?: boolean; sounded?: boolean };
+    const { id, finished, sounded } = (input ?? {}) as bg.Playing;
     bg.panelPlays(id, finished, sounded);
   });
   orca.panels.handle("bots", () => bots());
@@ -227,8 +227,8 @@ const activate: Activate = (orca) => {
     return setShortcut(command, key);
   });
   orca.panels.handle("pulse", async (input) => {
-    const { visible = true, prefs, sounding } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; sounding?: boolean };
-    bg.panelPulse(visible, prefs, sounding);
+    const { visible = true, prefs, playing } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; playing?: bg.Playing };
+    bg.panelPulse(visible, prefs, playing);
     return { ...(await pulse(input)), muted: bg.isMuted() };
   });
   bg.start({
