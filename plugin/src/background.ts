@@ -89,9 +89,14 @@ let player: ChildProcess | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Called on every panel pulse. */
-export function panelPulse(visible: boolean, next: Prefs | undefined) {
+export function panelPulse(visible: boolean, next: Prefs | undefined, sounding = false) {
   panelPulsed = Date.now();
   if (visible) panelSeen = Date.now();
+  // It was away long enough to be given up on, and plays again.
+  if (sounding && !panelSounding) {
+    panelSounding = true;
+    stopReading();
+  }
   if (next && JSON.stringify(next) !== JSON.stringify(prefs)) {
     const first = !prefs;
     prefs = next;
@@ -289,6 +294,8 @@ async function tick() {
   if (ticking || !deps || !prefs) return;
   ticking = true;
   startedAt ||= Date.now();
+  // The panel went away without a word: what it took over and never played is read here.
+  if (panelSounding && !panelPlaying()) panelPlays(undefined);
   let trying: string | undefined;
   try {
     if (Date.now() - chatsAt > CHATS_MS) {
@@ -470,7 +477,12 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const { rate, pitch, volume } = prefs;
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
-  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller, unread);
+  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller, (error) => {
+    // Only to another voice on this computer: an online one would send the text out.
+    if (voice === prefs?.voice || !isWindowsVoice(prefs?.voice ?? "")) return unread(error);
+    if (introducedNow) introduced.delete(reply.id);
+    void read(reply, { ...options, voice: undefined });
+  });
   const prosody = { voice, rate, pitch, volume };
   const make = async (t: string) => {
     try {

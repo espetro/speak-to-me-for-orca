@@ -47,6 +47,8 @@ test("a link alone in a line is read when its words say something", () => {
     [`**최종 결과:** [합격](${url})`, "최종 결과: 합격"],
     [`Done. [Refund policy](${url})`, "Done. Refund policy"],
     ["[Critical security update](https://localhost.example.com/a)", "Critical security update"],
+    [`[Open source licenses](${url})`, "Open source licenses"],
+    [`[View all reports](${url})`, "View all reports"],
     [`[Open the page](${url})`, ""],
     [`결과: [PC에서 보기](${url}) · [폰](http://192.168.0.2:1/)`, ""],
   ]) assert.equal(speakable(line), spoken);

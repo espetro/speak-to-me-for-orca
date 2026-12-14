@@ -542,12 +542,20 @@ test("a reply the panel failed to play keeps its turn", () =>
     background.panelPlays(undefined);
     await run(9);
     assert.equal(spoken.length, 2);
+    // The panel closed without a word before it made a sound.
+    background.panelPlays("chat:Q:1", true, false);
+    await run(20);
+    assert.equal(spoken.length, 3);
+    // Back from being away, it still plays: no second voice, and nothing new is read meanwhile.
+    background.panelPulse(true, undefined, true);
+    assert.equal(background.readingNow(), false);
+    background.panelPlays(undefined);
     // This time the panel did play it.
     background.panelPlays("chat:Q:1", true, false);
     background.panelPlays("chat:Q:1", true, true);
     background.panelPlays(undefined);
     await run(9);
-    assert.equal(spoken.length, 2);
+    assert.equal(spoken.length, 3);
   }));
 
 test("a reply is not read when the person asks again before its turn", () =>

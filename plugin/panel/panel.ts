@@ -274,7 +274,7 @@ function clip(i: number): Promise<Clip> {
     const mine = owner;
     pending = make(text, { ...settings, voice }, controller.signal).catch(async (error) => {
       // An offline voice never turns into an online one: that would send the text out.
-      if (voice === settings.voice || isWin(voice) || controller.signal.aborted) throw error;
+      if (voice === settings.voice || (isWin(voice) && !isWin(settings.voice)) || controller.signal.aborted) throw error;
       const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
       cache.delete(key); // it holds the usual voice, which can be changed
       if (!controller.signal.aborted && owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
@@ -646,6 +646,7 @@ async function pulse() {
       conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
+      sounding: state === "playing" || state === "loading",
       prefs: {
         autoRead: settings.autoRead,
         wanted: CURRENT,

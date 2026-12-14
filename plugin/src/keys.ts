@@ -19,10 +19,11 @@ const WINDOWS: Groups = [
 /**
  * Free in Orca 1.4.310 on a Mac. Left out: Option with a letter or symbol (it types a character),
  * Control with the letters macOS text boxes and terminals use, and what macOS keeps for itself.
+ * With Korean typing on, Control and a letter reaches Orca as the Korean letter, which it matches to no shortcut on a Mac.
  */
 const MAC: Groups = [
   { group: "Press twice", keys: ["DoubleTap+Ctrl", "DoubleTap+Alt", "DoubleTap+Shift", "DoubleTap+Cmd"] },
-  { group: "Control and a letter", keys: list("Ctrl", [..."GIJMQ"]) },
+  { group: "Control and a letter (not with Korean typing on)", keys: list("Ctrl", [..."GIJMQ"]) },
   { group: "Control and a symbol", keys: list("Ctrl", ["Comma", "Period", "Slash", "Semicolon", "Quote", "Backquote", "Equal"]) },
   { group: "Command", keys: list("Cmd", ["G", "O", "Period", "Slash", "Semicolon", "Quote", "Backslash"]) },
   { group: "Control, Option and a letter", keys: list("Ctrl+Alt", [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"]) },

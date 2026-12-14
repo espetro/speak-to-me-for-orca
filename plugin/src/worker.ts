@@ -227,8 +227,8 @@ const activate: Activate = (orca) => {
     return setShortcut(command, key);
   });
   orca.panels.handle("pulse", async (input) => {
-    const { visible = true, prefs } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs };
-    bg.panelPulse(visible, prefs);
+    const { visible = true, prefs, sounding } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; sounding?: boolean };
+    bg.panelPulse(visible, prefs, sounding);
     return { ...(await pulse(input)), muted: bg.isMuted() };
   });
   bg.start({
