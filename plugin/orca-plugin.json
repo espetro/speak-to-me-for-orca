@@ -26,7 +26,7 @@
       { "id": "speakToMe.toggleAutoRead", "title": "Speak to Me: Turn reading new replies aloud off or on" }
     ],
     "keybindings": [
-      { "command": "speakToMe.latest", "key": "Mod+Alt+R" },
+      { "command": "speakToMe.latest", "key": "Ctrl+Alt+R" },
       { "command": "speakToMe.skip", "key": "DoubleTap+Ctrl" },
       { "command": "speakToMe.toggleAutoRead", "key": "Ctrl+M" }
     ],

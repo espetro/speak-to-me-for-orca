@@ -5,6 +5,7 @@
 - Mute and unmute with Ctrl+M (was Ctrl+Alt+M).
 - New: press Ctrl twice to skip what is being read.
 - New: pick other shortcuts under the gear, from the keys Orca leaves free.
+- On a Mac, replies are read without installing FFmpeg, and the shortcut for the latest reply no longer clashes with Orca's own.
 - New: name bots or words whose replies should not be read on their own.
 - The panel opens on your replies. Voice settings moved under the gear, with online and offline voices in one list.
 - The panel always follows the chat on screen. The tab for picking another chat is gone.

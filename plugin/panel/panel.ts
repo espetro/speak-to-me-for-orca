@@ -843,23 +843,24 @@ $<HTMLInputElement>("mute-word").addEventListener("change", (e) => {
 
 // ---------- shortcuts ----------
 
-type Shortcuts = { current: Record<Command, string>; defaults: string[]; groups: { group: string; keys: string[] }[] };
+type Shortcuts = { current: Record<Command, string>; defaults: string[]; groups: { group: string; keys: string[] }[]; platform: string };
 const pickers = [...document.querySelectorAll<HTMLSelectElement>("[data-shortcut]")];
 
 /** Each list holds the keys Orca leaves free, without the ones the other two use. */
-function showShortcuts({ current, defaults, groups }: Shortcuts) {
+function showShortcuts({ current, defaults, groups, platform }: Shortcuts) {
+  const option = (key: string) => new Option(keyLabel(key, platform), key);
   for (const picker of pickers) {
     const mine = picker.dataset.shortcut as Command;
     const others = Object.entries(current).flatMap(([command, key]) => (command === mine ? [] : [key]));
     const groupElements = groups.map(({ group, keys }) => {
       const element = document.createElement("optgroup");
       element.label = group;
-      element.append(...keys.filter((key) => !others.includes(key)).map((key) => new Option(keyLabel(key), key)));
+      element.append(...keys.filter((key) => !others.includes(key)).map(option));
       return element;
     });
     // The key in use stays on offer even when it is not in the free list, and so does the default unless something else took it.
     const extra = [...new Set([current[mine], ...defaults.filter((key) => key === DEFAULTS[mine])])].filter((key) => key && !others.includes(key) && !groups.some((g) => g.keys.includes(key)));
-    picker.replaceChildren(...extra.map((key) => new Option(keyLabel(key), key)), ...groupElements, new Option("None", ""));
+    picker.replaceChildren(...extra.map(option), ...groupElements, new Option("None", ""));
     picker.value = current[mine];
     picker.disabled = !groups.length;
   }

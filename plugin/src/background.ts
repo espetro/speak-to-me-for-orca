@@ -60,6 +60,8 @@ const AHEAD = 3;
 const TAIL = 0.2;
 const HNS = 1e7;
 const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
+/** A Mac plays files with its own afplay, so nothing needs installing there. */
+const MAC = process.platform === "darwin";
 const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
 
 let deps: Deps | undefined;
@@ -391,13 +393,13 @@ async function read(reply: Reply, from = "", only?: string, source?: ReadingFrom
       made[k].catch(() => {});
     }
   };
-  let stream: ReturnType<typeof openStream> | undefined;
+  let stream: { write(b: Buffer): void; end(): Promise<void> } | undefined;
   try {
     for (let i = 0; i < parts.length; i++) {
       ensure(i + AHEAD - 1);
       const clip = await made[i];
       if (signal.aborted) return;
-      stream ??= openStream(signal);
+      stream ??= MAC ? openFiles(signal) : openStream(signal);
       // One player for the whole reply: pieces stream into it, so no player starts between them.
       stream.write(trimmed(clip));
     }
@@ -421,6 +423,22 @@ function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; durati
   if (!last || !sync) return audio;
   const frames = Math.ceil(((last.offset + last.duration) / HNS + TAIL) / FRAME_SECONDS);
   return audio.subarray(0, Math.min(audio.length, frames * FRAME_BYTES));
+}
+
+/** For afplay, which reads no stream: what came in during one file plays together as the next. */
+function openFiles(signal: AbortSignal) {
+  const waiting: Buffer[] = [];
+  let played = Promise.resolve();
+  return {
+    write(b: Buffer) {
+      waiting.push(b);
+      played = played.then(async () => {
+        if (!signal.aborted && waiting.length) await play(Buffer.concat(waiting.splice(0)), undefined, signal);
+      });
+      played.catch(() => {}); // reported by end()
+    },
+    end: () => played,
+  };
 }
 
 function openStream(signal: AbortSignal) {
@@ -488,10 +506,10 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
 
 async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
   const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
-  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
+  const args = [...(MAC ? [] : ["-nodisp", "-autoexit", "-loglevel", "quiet"]), ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
     await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
-    for (const exe of FFPLAY) {
+    for (const exe of MAC ? ["/usr/bin/afplay"] : FFPLAY) {
       if (signal.aborted) return; // stopped while the file was written
       const ok = await new Promise<boolean>((resolve) => {
         const p = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
@@ -503,7 +521,7 @@ async function play(audio: Buffer, seconds: number | undefined, signal: AbortSig
       });
       if (ok) return;
     }
-    throw new Error("ffplay was not found");
+    throw new Error(`${MAC ? "afplay" : "ffplay"} was not found`);
   } finally {
     player = undefined;
     unlink(file).catch(() => {});

@@ -8,17 +8,18 @@ import { label } from "../src/keys.ts";
 import { setShortcut, shortcuts } from "../src/shortcuts.ts";
 
 const folder = () => mkdtempSync(join(tmpdir(), "speak-to-me-test-"));
-const windows = { skip: process.platform !== "win32" && "the free keys are known for Windows only" };
+const here = process.platform;
+const desktop = { skip: here !== "win32" && here !== "darwin" && "the free keys are known for Windows and Mac only" };
 
-test("a shortcut picked in the panel is saved beside what is already in Orca's file", windows, () => {
+test("a shortcut picked in the panel is saved beside what is already in Orca's file", desktop, () => {
   const file = join(folder(), "orca", "keybindings.json");
   assert.equal(shortcuts(file).current.skip, "DoubleTap+Ctrl");
-  assert.equal(setShortcut("skip", "Ctrl+F8", file).current.skip, "Ctrl+F8");
+  assert.equal(setShortcut("skip", "Ctrl+G", file).current.skip, "Ctrl+G");
   const saved = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual(saved.platforms.win32, { "plugin:impinethanku.speak-to-me/speakToMe.skip": ["Ctrl+F8"] });
+  assert.deepEqual(saved.platforms[here], { "plugin:impinethanku.speak-to-me/speakToMe.skip": ["Ctrl+G"] });
 
-  saved.keybindings = { "tab.rename": ["Mod+Q"] };
-  saved.platforms.darwin = { "app.quit": ["Mod+Q"] };
+  saved.keybindings = { "tab.rename": ["Ctrl+Q"] };
+  saved.platforms.linux = { "app.quit": ["Mod+Q"] };
   writeFileSync(file, JSON.stringify(saved));
   // A key the person gave to something else is no longer offered, nor accepted.
   assert.ok(!shortcuts(file).groups.some((g) => g.keys.includes("Ctrl+Q")));
@@ -27,29 +28,30 @@ test("a shortcut picked in the panel is saved beside what is already in Orca's f
   assert.throws(() => setShortcut("skip", "Ctrl+C", file), /already used/);
   assert.equal(setShortcut("skip", "", file).current.skip, "");
   const after = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual([after.keybindings, after.platforms.darwin], [saved.keybindings, saved.platforms.darwin]);
+  assert.deepEqual([after.keybindings, after.platforms.linux], [saved.keybindings, saved.platforms.linux]);
 });
 
-test("a default key given to something else, or a second key of a sibling, is not accepted", windows, () => {
+test("a default key given to something else, or a second key of a sibling, is not accepted", desktop, () => {
   const file = join(folder(), "keybindings.json");
   const own = "plugin:impinethanku.speak-to-me/speakToMe.";
-  writeFileSync(file, JSON.stringify({ keybindings: { "tab.rename": ["Ctrl+M"], [`${own}toggleAutoRead`]: ["Ctrl+Q"], [`${own}skip`]: ["Ctrl+F8", "Ctrl+F9"] } }));
+  writeFileSync(file, JSON.stringify({ keybindings: { "tab.rename": ["Ctrl+M"], [`${own}toggleAutoRead`]: ["Ctrl+Q"], [`${own}skip`]: ["Ctrl+G", "Ctrl+J"] } }));
   assert.ok(!shortcuts(file).defaults.includes("Ctrl+M"));
   assert.throws(() => setShortcut("toggleAutoRead", "Ctrl+M", file), /already used/);
-  assert.throws(() => setShortcut("toggleAutoRead", "Ctrl+F9", file), /already used/);
+  assert.throws(() => setShortcut("toggleAutoRead", "Ctrl+J", file), /already used/);
 });
 
-test("a shortcut file that cannot be read is left alone", windows, () => {
+test("a shortcut file that cannot be read is left alone", desktop, () => {
   const file = join(folder(), "keybindings.json");
   writeFileSync(file, "{ broken");
   assert.equal(shortcuts(file).current.toggleAutoRead, "Ctrl+M");
-  assert.throws(() => setShortcut("skip", "Ctrl+F8", file), /nothing was changed/);
+  assert.throws(() => setShortcut("skip", "Ctrl+G", file), /nothing was changed/);
   assert.equal(readFileSync(file, "utf8"), "{ broken");
   assert.ok(!existsSync(`${file}.speak-to-me.tmp`));
 });
 
 test("keys read the way people say them", () => {
-  assert.deepEqual(["DoubleTap+Ctrl", "Ctrl+Comma", "Ctrl+Alt+R", ""].map(label), ["Ctrl twice", "Ctrl+,", "Ctrl+Alt+R", "None"]);
+  assert.deepEqual(["DoubleTap+Ctrl", "Ctrl+Comma", "Ctrl+Alt+R", ""].map((key) => label(key)), ["Ctrl twice", "Ctrl+,", "Ctrl+Alt+R", "None"]);
+  assert.deepEqual(["DoubleTap+Ctrl", "Ctrl+Alt+R", "Cmd+Slash"].map((key) => label(key, "darwin")), ["Control twice", "Control+Option+R", "Command+/"]);
 });
 
 test("a bot is known by its folder, also from a folder inside it", () => {

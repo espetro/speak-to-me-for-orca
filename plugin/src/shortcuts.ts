@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULTS, FREE, label, type Command } from "./keys.ts";
+import { DEFAULTS, free, label, type Command } from "./keys.ts";
 
 const FILE = join(homedir(), ".orca", "keybindings.json");
 const PLUGIN = "impinethanku.speak-to-me";
@@ -16,7 +16,7 @@ type Json = Record<string, unknown>;
 const object = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 const id = (command: Command) => `plugin:${PLUGIN}/speakToMe.${command}`;
 const platform = () => (process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux");
-const canonical = (key: string) => (process.platform === "darwin" ? key : key.replace(/\bMod\b/, "Ctrl"));
+const canonical = (key: string) => key.replace(/\bMod\b/, process.platform === "darwin" ? "Cmd" : "Ctrl");
 const keysOf = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string").map(canonical);
 
 function read(file: string): Json {
@@ -47,8 +47,9 @@ export function shortcuts(file = FILE) {
     current,
     /** The default keys that can be picked again. */
     defaults: Object.values(DEFAULTS).filter((key) => !taken.has(key)) as string[],
-    // The free keys were checked on Windows only.
-    groups: process.platform === "win32" ? FREE.map(({ group, keys }) => ({ group, keys: keys.filter((key) => !taken.has(key)) })) : [],
+    groups: free(process.platform).map(({ group, keys }) => ({ group, keys: keys.filter((key) => !taken.has(key)) })),
+    /** The panel names the keys the way this computer does. */
+    platform: process.platform as string,
   };
 }
 
@@ -58,7 +59,7 @@ export function setShortcut(command: string, key: string, file = FILE) {
   const mine = command as Command;
   const { current, defaults, groups } = shortcuts(file);
   const allowed = !key || (key === DEFAULTS[mine] && defaults.includes(key)) || groups.some((g) => g.keys.includes(key));
-  if (!allowed || (key && COMMANDS.some((c) => c !== mine && current[c] === key))) throw new Error(`${label(key)} is already used.`);
+  if (!allowed || (key && COMMANDS.some((c) => c !== mine && current[c] === key))) throw new Error(`${label(key, process.platform)} is already used.`);
   let document: Json;
   try {
     document = read(file);
