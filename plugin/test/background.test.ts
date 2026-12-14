@@ -599,7 +599,7 @@ test("a reply the voice service failed on is tried again, and the status says wh
 for (const [name, exe, code, problem] of [
   ["a player that stops with an error is reported", "where.exe", 1, /stopped with an error/],
   ["a player that ends without a sound is reported", "doskey.exe", 0, /no sound came out/],
-] as const) test(name, async () => {
+] as const) test(name, { skip: !code && process.platform === "darwin" && "a Mac plays with afplay" }, async () => {
   const folder = mkdtempSync(join(tmpdir(), "speak-to-me-player-"));
   if (process.platform === "win32") copyFileSync(join(process.env.SystemRoot!, "System32", exe), join(folder, "ffplay.exe"));
   else writeFileSync(join(folder, "ffplay"), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
