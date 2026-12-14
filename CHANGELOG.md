@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Mute and unmute with Ctrl+M (was Ctrl+Alt+M).
 - New: press Ctrl twice to skip what is being read.

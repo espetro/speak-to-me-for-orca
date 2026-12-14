@@ -87,7 +87,7 @@ let settings: Settings = { ...defaults, ...stored, rules: { ...defaultRules, ...
 const perVoice = (stored as { tuning?: Record<string, typeof NEUTRAL> }).tuning;
 if (perVoice) {
   const { rate, pitch, volume } = settings;
-  if (!rate && !pitch && !volume) settings = { ...settings, ...(Object.values(perVoice)[0] ?? NEUTRAL) };
+  if (!rate && !pitch && !volume) settings = { ...settings, ...(perVoice[settings.voice] ?? Object.values(perVoice)[0] ?? NEUTRAL) };
   delete (settings as { tuning?: unknown }).tuning;
   save("settings", settings);
 }
