@@ -537,6 +537,17 @@ test("a reply the panel failed to play keeps its turn", () =>
     background.panelPlays(undefined);
     await run(9);
     assert.equal(spoken.length, 1);
+    // The worker was already reading it when the panel took over and failed.
+    background.panelPlays("chat:Q:1", true, false);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 2);
+    // This time the panel did play it.
+    background.panelPlays("chat:Q:1", true, false);
+    background.panelPlays("chat:Q:1", true, true);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 2);
   }));
 
 test("a reply is not read when the person asks again before its turn", () =>

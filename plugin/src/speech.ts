@@ -53,7 +53,7 @@ const NAME_ONLY = /^(?:\S+\.\w{1,6}|\S*#\d+|https?:\S+|\S*[\\/]\S*)$/;
 /** "Open it", "PC에서 보기": words that only say to press. */
 const PRESS = /^(?:(?:open|view|see|show|preview|download|link|here)\b(?:\s+\S+){0,2}|.{0,20}(?:보기|열기|링크|여기|바로 ?가기|다운로드))$/i;
 /** A page served from this computer or the home network: "[phone](http://192.168.0.2:8000)". */
-const LOCAL = /^<?https?:\/\/(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\])/i;
+const LOCAL = /^<?https?:\/\/(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|\[::1\])(?=[:/?#>]|$)/i;
 /** A link whose words are worth hearing even alone in a line, like "Note: [Refund policy](…)", is not one of these. */
 const pointless = (words: string, address: string) => !words || NAME_ONLY.test(words) || PRESS.test(words) || LOCAL.test(address);
 const ARROW = /[→←↑↓⇒➜➡►▶]\uFE0F?/gu;

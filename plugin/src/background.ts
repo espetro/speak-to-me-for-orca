@@ -113,8 +113,12 @@ export const isMuted = () => muted;
  */
 export function panelPlays(id: string | undefined, finished = true, sounded = true) {
   panelSounding = id !== undefined;
-  if (id === undefined) return;
+  // The panel ended without a sound: what it interrupted here is read after all.
+  if (id === undefined) return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
+  if (reading && readingItem?.reply.id === id) interrupted = readingItem;
+  else if (interrupted?.reply.id !== id) interrupted = undefined;
   stopReading();
+  if (sounded) interrupted = undefined;
   if (finished && sounded) heard(id); // one still being written is read when it is done
 }
 /** A panel closed while it played says nothing more; its missing pulses do. */
@@ -234,6 +238,9 @@ type Queued = {
   failed?: number;
 };
 const queue: Queued[] = [];
+/** The queued reply being read, and the one a play in the panel took over before the panel made a sound. */
+let readingItem: Queued | undefined;
+let interrupted: Queued | undefined;
 /** Chat id -> when to look again, after a lookup for its waiting reply failed; meanwhile other chats are read. */
 const retryAt = new Map<string, number>();
 const RETRY_MS = 3_000;
@@ -385,6 +392,7 @@ async function tick() {
     // When its notes were already read, only the answer is left to read.
     const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
     void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), again: () => readAgain(next) });
+    readingItem = next;
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
     chatsAt = 0; // the session may have been started over meanwhile
@@ -421,6 +429,7 @@ export async function readLatest() {
     if (reply.id === latest.id && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
   }
   if (isReady(latest)) settled.add(latest.id); // finished but not queued yet: it would be read a second time
+  readingItem = undefined;
   void read(latest, { voice: voiceOf(chats.find((c) => c.id === conversationId)) });
 }
 

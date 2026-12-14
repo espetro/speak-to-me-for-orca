@@ -276,7 +276,8 @@ function clip(i: number): Promise<Clip> {
       // An offline voice never turns into an online one: that would send the text out.
       if (voice === settings.voice || isWin(voice) || controller.signal.aborted) throw error;
       const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
-      if (owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
+      cache.delete(key); // it holds the usual voice, which can be changed
+      if (!controller.signal.aborted && owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
       return usual;
     });
     inflight.set(key, { index: i, controller });
