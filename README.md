@@ -112,6 +112,8 @@ Click the gear in the panel.
 
 ### Voice
 
+You can save up to 10 favorite voices and reorder them by dragging.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-voice-dark.png">
   <img src="docs/stm-voice-light.png" alt="Voice settings with five parts explained: voice, online or offline, favorites, speed, and pitch and volume">
