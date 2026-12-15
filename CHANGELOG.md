@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2
+
+- README: how to report a bug or suggest a setting.
+
 ## 1.3.1
 
 - Install from the repository: `orca plugin install impinethanku/speak-to-me-for-orca`. The plugin files moved from `plugin/` to the top of the repository.

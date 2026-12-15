@@ -146,7 +146,7 @@ The panel follows Orca's light or dark theme.
 ## Privacy
 
 - Speak to Me reads your chats on your computer and never changes them. It doesn't keep a history of your replies. The sound being played, and the text when you use an offline voice, sit in your temp folder for a moment and are deleted afterward.
-- **Online voices** send the text being read to the speech service behind Edge's Read Aloud. It's free and needs no account, but it isn't an official API and could stop working.
+- **Online voices** send the text being read to the speech service behind Edge's Read Aloud. It needs no account, but it isn't an official API and could stop working.
 - **Offline voices** come with Windows, and nothing leaves your computer.
 
 <details>
@@ -167,6 +167,10 @@ The panel follows Orca's light or dark theme.
 Orca's chat files are an internal format. If an Orca update changes them, reading may stop until the plugin is updated.
 
 To turn the plugin off completely, run `orca plugin disable impinethanku.speak-to-me`.
+
+## Feedback
+
+If you find a bug or have a suggestion, please leave an [issue](https://github.com/impinethanku/speak-to-me-for-orca/issues).
 
 ## Credits
 
