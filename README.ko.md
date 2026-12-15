@@ -96,7 +96,7 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 2. Orca 설정 → Plugins에서 "Speak to Me"를 찾거나 아래 명령을 실행합니다.
 
    ```sh
-   orca plugin install impinethanku.speak-to-me
+   orca plugin install impinethanku/speak-to-me-for-orca
    ```
 
    Linux에서는 `orca` 대신 `orca-ide`를 씁니다. Linux의 `orca`는 GNOME 화면 낭독기입니다.

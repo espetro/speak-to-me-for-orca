@@ -56,7 +56,7 @@ The label in Orca's status bar shows how it's going. Click it to turn reading on
 | **Speak to Me: not set up** | Open the panel once to start |
 | **Speak to Me: not read** | The voice service failed, even after another try. Press `Ctrl+Alt+R` to hear the reply. |
 
-On a Mac, the last one is `Control+Option+R`. The others are the same. If you type in Korean on a Mac, switch to English input before pressing `Control+M`.
+On a Mac, the last one is `Control+Option+R`. The others are the same. If `Control+M` does nothing while you type in another language, switch to English input first.
 
 With the panel in front, `Space` plays or pauses, `←` `→` move a sentence, and `Esc` stops.
 
@@ -85,7 +85,7 @@ You need Orca 1.4.248 or newer. Tested on Windows 11, macOS 15 and Ubuntu 26.04.
 2. In Orca, open Settings → Plugins and search for "Speak to Me", or run:
 
    ```sh
-   orca plugin install impinethanku.speak-to-me
+   orca plugin install impinethanku/speak-to-me-for-orca
    ```
 
    On Linux, type `orca-ide` instead of `orca`. There, `orca` is the GNOME screen reader.
