@@ -8,6 +8,8 @@
 
 <img src="docs/cover.png" alt="Speak to Me: a large play button next to a reply being read aloud, with the current word marked">
 
+https://github.com/user-attachments/assets/853a3833-e805-4354-b223-b188cc09b556
+
 Ever walked away from your desk and wondered whether your agent was done yet?
 
 I wanted to keep working away from my desk while still hearing what my agents were saying through my headphones. Speak to Me reads their replies aloud as they come in, from up to 40 recently active Orca chats, even with the sidebar closed.

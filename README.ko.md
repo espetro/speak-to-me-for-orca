@@ -8,6 +8,8 @@
 
 <img src="docs/cover.png" alt="Speak to Me: 큰 재생 버튼 옆에서 답을 소리 내어 읽고, 지금 읽는 단어를 표시한 모습">
 
+https://github.com/user-attachments/assets/853a3833-e805-4354-b223-b188cc09b556
+
 자리를 비운 사이에 에이전트가 일을 끝냈는지 궁금했던 적 있나요?
 
 책상에서 떨어져 있어도 에이전트가 하는 말을 이어폰으로 듣고 싶었습니다. Speak to Me는 최근 활동한 Orca 채팅 최대 40개에서 새 답이 오면 소리 내어 읽어 줍니다. 사이드바를 닫아도 계속 읽습니다.
