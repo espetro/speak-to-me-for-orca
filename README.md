@@ -88,6 +88,8 @@ You need Orca 1.4.248 or newer. Tested on Windows 11, macOS 15 and Ubuntu 26.04.
    orca plugin install impinethanku.speak-to-me
    ```
 
+   On Linux, type `orca-ide` instead of `orca`. There, `orca` is the GNOME screen reader.
+
    Not in the search? Add the community marketplace first: `https://github.com/stablyai/orca-community-plugins.git`, ref `main`.
 3. Approve the access request. Speak to Me needs Full access to read Orca's chat files and play sound.
 4. **Open the panel once.** It's **Speak to Me** in the right sidebar. Reading starts after that, because your voice and settings are saved then. You can close it again.

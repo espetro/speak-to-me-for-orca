@@ -99,6 +99,8 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
    orca plugin install impinethanku.speak-to-me
    ```
 
+   Linux에서는 `orca` 대신 `orca-ide`를 씁니다. Linux의 `orca`는 GNOME 화면 낭독기입니다.
+
    검색에 안 나오면 커뮤니티 마켓플레이스를 먼저 추가합니다. 주소는 `https://github.com/stablyai/orca-community-plugins.git`, ref는 `main`입니다.
 3. 권한 요청을 승인합니다. Orca의 채팅 파일을 읽고 소리를 내려면 전체 권한이 필요합니다.
 4. **패널을 한 번 엽니다.** 오른쪽 사이드바의 **Speak to Me**입니다. 이때 목소리와 설정이 저장되고, 그 뒤부터 읽습니다. 패널은 다시 닫아도 됩니다.
