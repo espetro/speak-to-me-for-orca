@@ -79,6 +79,7 @@ const ui = {
   empty: $("empty"),
   voice: $<HTMLSelectElement>("voice"),
   reset: $<HTMLButtonElement>("reset"),
+  repo: $<HTMLButtonElement>("repo"),
 };
 
 const stored = load<Partial<Settings>>("settings", {});
@@ -1066,6 +1067,12 @@ function hear(delay = 350, voice = settings.voice) {
 ui.reset.addEventListener("click", () =>
   setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, botVoices: settings.botVoices, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords }),
 );
+// The plugin's page on GitHub, for bug reports and suggestions. Only where Orca can open a browser.
+const REPO = "https://github.com/impinethanku/speak-to-me-for-orca";
+ui.repo.hidden = !orca.shell;
+ui.repo.addEventListener("click", () => {
+  orca.shell?.openExternal(REPO).catch((error) => setStatus(`Could not open GitHub: ${errorText(error)}`, true));
+});
 $("tuning-reset").addEventListener("click", () => {
   setSettings({ ...NEUTRAL });
   hear(0);

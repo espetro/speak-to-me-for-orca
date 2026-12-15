@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "speak-to-me",
   "name": "Speak to Me for Orca",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Hear your agents' replies read aloud as soon as they finish, from every chat, even with the sidebar closed. Offline Windows voices or Edge's online voices. Based on Whalesong.",
   "repository": "https://github.com/impinethanku/speak-to-me-for-orca",
   "cover": { "path": "docs/cover.png", "alt": "Speak to Me: a large play button next to a reply being read aloud, with the current word marked" },

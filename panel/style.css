@@ -319,6 +319,24 @@ h2 {
   margin: 14px 0;
 }
 
+.settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.repo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.repo svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
 .voice-pick {
   display: flex;
   align-items: center;

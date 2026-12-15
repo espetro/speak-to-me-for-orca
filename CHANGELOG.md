@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3
+
+- A GitHub button at the bottom of the settings opens this repository.
+
 ## 1.3.2
 
 - README: how to report a bug or suggest a setting.
