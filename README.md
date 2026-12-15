@@ -6,6 +6,8 @@
 
 <img src="docs/cover.png" alt="Speak to Me: a large play button next to a reply being read aloud, with the current word marked">
 
+<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 Ever walked away from your desk and wondered whether your agent was done yet?
 
 I wanted to keep working away from my desk while still hearing what my agents were saying through my headphones. Speak to Me reads their replies aloud as they come in, from up to 40 recently active Orca chats, even with the sidebar closed.
@@ -185,5 +187,3 @@ If you find a bug or have a suggestion, please leave an [issue](https://github.c
 ## Credits
 
 Speak to Me is built on [Whalesong](https://github.com/adamski93/whalesong-for-orca) by Adam Sadler, which puts a play button on every reply in a sidebar panel. Speak to Me adds reading new replies from up to 40 chats in the background, voices for bots, shortcuts, the status bar switch and offline voices. Its speech client and player come from [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud). Both are MIT licensed; the notices are in [LICENSE](LICENSE). Development notes are in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
