@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.4
+
+- README: a demo video, a TL;DR and badges.
+
 ## 1.3.3
 
 - A GitHub button at the bottom of the settings opens this repository.
