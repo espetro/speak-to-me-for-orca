@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="135" height="28" viewBox="0 0 135 28" role="img" aria-label="orca: &gt;= 1.4.248">
+<rect width="135" height="28" rx="14" fill="#f0c018"/>
+<circle cx="14.2" cy="14" r="3.2" fill="#1a1400" fill-opacity="0.7"/>
+<g font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" text-anchor="middle">
+<text x="36.4" y="18.2" font-size="11.5" font-weight="500" fill="#5a4700" textLength="26" lengthAdjust="spacingAndGlyphs">orca</text>
+<text x="89.9" y="18.2" font-size="12.5" font-weight="700" fill="#1a1400" textLength="69" lengthAdjust="spacingAndGlyphs">&gt;= 1.4.248</text>
+</g>
+</svg>

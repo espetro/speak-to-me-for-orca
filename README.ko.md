@@ -213,3 +213,5 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 ## 만든 사람들
 
 Speak to Me는 Adam Sadler의 [Whalesong](https://github.com/adamski93/whalesong-for-orca)을 바탕으로 만들었습니다. Whalesong은 사이드바 패널의 답마다 재생 버튼을 달아 줍니다. Speak to Me는 여기에 사이드바를 닫아도 여러 채팅의 새 답을 읽어 주는 기능, 봇별 목소리, 단축키, 상태 표시줄 스위치, 오프라인 목소리를 더했습니다. 음성 서비스에 연결하고 재생하는 부분은 [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud)에서 왔습니다. 둘 다 MIT 라이선스이고, 고지는 [LICENSE](LICENSE)에 있습니다. 개발 메모는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+
+<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
