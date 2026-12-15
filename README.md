@@ -2,13 +2,17 @@
 
 [한국어](README.ko.md)
 
+**TL;DR:** Speak to Me reads new Orca replies aloud from up to 40 recently active chats, even with the sidebar closed. Works on Windows, Mac and Linux, and you can give each bot its own voice.
+
 <img src="docs/cover.png" alt="Speak to Me: a large play button next to a reply being read aloud, with the current word marked">
 
 Ever walked away from your desk and wondered whether your agent was done yet?
 
-I wanted to keep working away from my desk while still hearing what my agents were saying through my headphones. Speak to Me reads their replies aloud as they come in, from every Orca chat, even with the sidebar closed.
+I wanted to keep working away from my desk while still hearing what my agents were saying through my headphones. Speak to Me reads their replies aloud as they come in, from up to 40 recently active Orca chats, even with the sidebar closed.
 
-It runs on Windows, Mac and Linux. Microsoft's online voices work on all three and get the text they read. On Windows you can also use voices that work offline.
+Korean replies are read in Korean. Menus and settings are in English.
+
+It runs on Windows, Mac and Linux. Microsoft's online voices work on all three platforms. The text read aloud is sent to Microsoft. On Windows you can also use voices that work offline.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-demo-dark.gif">
@@ -18,11 +22,11 @@ It runs on Windows, Mac and Linux. Microsoft's online voices work on all three a
 ## What you'll hear
 
 - **Notes while it works.** Short ones like "Checking the logs now" are read as the agent writes them, then the answer when it's done.
-- **Whose reply it is.** If it's from a chat you're not looking at, you hear the bot's name first: "From Research."
-- **Only what's new.** If you write back while it's talking, it stops. If the agent carries on after a reply, it waits for the real ending.
+- **Whose reply it is.** If a reply comes from a chat you're not looking at, you hear the bot's name first, or the chat title if the chat has no bot: "From Research."
+- **Only what's new.** If you write back while it's talking, it stops. If the agent continues working after a message, Speak to Me waits until the reply is finished.
 - **The first reply too.** A brand-new chat is read from its very first answer, even a quick one.
 - **One at a time.** Replies from other chats wait their turn.
-- **Never twice.** A reply you already played, or moved on from with a new message, isn't read again. While you play one in the panel, the rest wait.
+- **Never twice.** A reply you have already heard, or one you have moved past by sending another message, will not play automatically again. While you play one in the panel, the rest wait.
 - **Not the noise.** Links, commit hashes, IDs, arrows and emoji are left out, and so is a line that only holds links or files. You can turn links and IDs back on. A link's words are still read when they say something; only its address, a file name or words like "open" and "view" are left out. A line that only links to a page on your own computer or home network is skipped too. Code gets a short mention and a path is cut to its file name. Messages between bots and Orca's "Look around" suggestions aren't read.
 
 ## Know who's talking
@@ -34,6 +38,7 @@ Give a bot its own voice and you can tell whose reply it is without looking.
   <img src="docs/stm-bots-light.png" alt="Voices for bots with two parts explained: a bot's own voice and add a bot">
 </picture>
 
+- Choose any available voice for a bot to hear a preview. Remove the assignment with × to use your usual voice. Add bots from the list of Orca bots; chats without a bot use the usual voice.
 - Speed, pitch and volume are shared by every voice. Offline voices ignore pitch.
 - The voice switch at the bottom of the panel changes that bot's voice while its reply plays.
 - If a bot's voice stops working, its replies are read in your usual voice. An offline voice is never swapped for an online one.
@@ -77,20 +82,25 @@ You need Orca 1.4.248 or newer. Tested on Windows 11, macOS 15 and Ubuntu 26.04.
 
 1. **Windows and Linux:** install FFmpeg, then restart Orca. Speak to Me plays sound through its `ffplay` program. A Mac needs nothing extra.
 
+   On Windows, run this in PowerShell:
+
    ```sh
-   winget install Gyan.FFmpeg    # Windows
-   sudo apt install ffmpeg       # Ubuntu
+   winget install Gyan.FFmpeg
    ```
 
-2. In Orca, open Settings → Plugins and search for "Speak to Me", or run:
+   On Ubuntu, run this in Terminal:
+
+   ```sh
+   sudo apt install ffmpeg
+   ```
+
+2. In Orca, open Settings → Plugins and search for "Speak to Me". If it's not there, add the community marketplace first using `https://github.com/stablyai/orca-community-plugins.git` and ref `main`, then search again. Or open a terminal (turn on Orca's CLI in Settings → General if needed) and run:
 
    ```sh
    orca plugin install impinethanku/speak-to-me-for-orca
    ```
 
    On Linux, type `orca-ide` instead of `orca`. There, `orca` is the GNOME screen reader.
-
-   Not in the search? Add the community marketplace first: `https://github.com/stablyai/orca-community-plugins.git`, ref `main`.
 3. Approve the access request. Speak to Me needs Full access to read Orca's chat files and play sound.
 4. **Open the panel once.** It's **Speak to Me** in the right sidebar. Reading starts after that, because your voice and settings are saved then. You can close it again.
 
@@ -145,8 +155,8 @@ The panel follows Orca's light or dark theme.
 
 ## Privacy
 
-- Speak to Me reads your chats on your computer and never changes them. It doesn't keep a history of your replies. The sound being played, and the text when you use an offline voice, sit in your temp folder for a moment and are deleted afterward.
-- **Online voices** send the text being read to the speech service behind Edge's Read Aloud. It needs no account, but it isn't an official API and could stop working.
+- Speak to Me reads your chats on your computer and never changes them. It doesn't keep a history of your replies. When playback or offline voice synthesis needs temporary audio or text files, Speak to Me deletes those files afterward.
+- **Online voices** send the text being read to the speech service behind Edge's Read Aloud. You don't need an account to use online voices.
 - **Offline voices** come with Windows, and nothing leaves your computer.
 
 <details>
@@ -164,8 +174,6 @@ The panel follows Orca's light or dark theme.
 - On Windows or Linux, run `ffplay -version` in a terminal. If it isn't found, install FFmpeg and restart Orca.
 - `orca plugin logs impinethanku.speak-to-me` shows what it's doing.
 
-Orca's chat files are an internal format. If an Orca update changes them, reading may stop until the plugin is updated.
-
 To turn the plugin off completely, run `orca plugin disable impinethanku.speak-to-me`.
 
 ## Feedback
@@ -174,4 +182,4 @@ If you find a bug or have a suggestion, please leave an [issue](https://github.c
 
 ## Credits
 
-Speak to Me is built on [Whalesong](https://github.com/adamski93/whalesong-for-orca) by Adam Sadler, which puts a play button on every reply in a sidebar panel. Speak to Me adds reading in the background from every chat, voices for bots, shortcuts, the status bar switch and offline voices. Its speech client and player come from [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud). Both are MIT licensed; the notices are in [LICENSE](LICENSE). Development notes are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Speak to Me is built on [Whalesong](https://github.com/adamski93/whalesong-for-orca) by Adam Sadler, which puts a play button on every reply in a sidebar panel. Speak to Me adds reading new replies from up to 40 chats in the background, voices for bots, shortcuts, the status bar switch and offline voices. Its speech client and player come from [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud). Both are MIT licensed; the notices are in [LICENSE](LICENSE). Development notes are in [CONTRIBUTING.md](CONTRIBUTING.md).

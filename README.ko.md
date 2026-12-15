@@ -2,11 +2,13 @@
 
 [English](README.md)
 
+**TL;DR:** Speak to Me는 최근 활동한 Orca 채팅 최대 40개에서 새 답이 오면 소리 내어 읽어 줍니다. 사이드바를 닫아도 되고, 봇마다 목소리를 따로 정할 수 있습니다. Windows, Mac, Linux에서 됩니다.
+
 <img src="docs/cover.png" alt="Speak to Me: 큰 재생 버튼 옆에서 답을 소리 내어 읽고, 지금 읽는 단어를 표시한 모습">
 
 자리를 비운 사이에 에이전트가 일을 끝냈는지 궁금했던 적 있나요?
 
-책상에서 떨어져 있어도 에이전트가 하는 말을 이어폰으로 듣고 싶었습니다. Speak to Me는 Orca의 모든 채팅에서 새 답이 오면 소리 내어 읽어 줍니다. 사이드바를 닫아도 계속 읽습니다.
+책상에서 떨어져 있어도 에이전트가 하는 말을 이어폰으로 듣고 싶었습니다. Speak to Me는 최근 활동한 Orca 채팅 최대 40개에서 새 답이 오면 소리 내어 읽어 줍니다. 사이드바를 닫아도 계속 읽습니다.
 
 한국어 답은 한국어로 읽습니다. 메뉴와 설정은 영어로 나옵니다.
 
@@ -20,7 +22,7 @@ Windows, Mac, Linux에서 쓸 수 있습니다. Microsoft 온라인 목소리는
 ## 이렇게 읽어 줍니다
 
 - **일하는 중의 짧은 말:** "로그 확인 중입니다" 같은 말을 바로 읽고, 끝나면 답을 읽습니다.
-- **누구의 답인지:** 보고 있지 않은 채팅이면 "From Research."처럼 봇 이름을 먼저 말합니다.
+- **누구의 답인지:** 보고 있지 않은 채팅에서 답이 오면 "From Research."처럼 봇 이름을 먼저 말합니다. 봇이 없는 채팅은 채팅 제목을 말합니다.
 - **새로운 것만:** 읽는 중에 내가 답을 보내면 멈춥니다. 에이전트가 답한 뒤에도 일을 계속하면 마지막 답이 나올 때까지 기다립니다.
 - **첫 답부터:** 새 채팅의 첫 답도 빠뜨리지 않습니다.
 - **하나씩:** 다른 채팅의 답은 차례를 기다립니다.
@@ -40,7 +42,7 @@ Windows, Mac, Linux에서 쓸 수 있습니다. Microsoft 온라인 목소리는
 - **봇 추가:** Orca 봇 중에서 고릅니다. 봇이 아닌 채팅은 평소 목소리로 읽습니다.
 - 속도, 높낮이, 음량은 모든 목소리에 같이 적용됩니다. 오프라인 목소리는 높낮이를 바꿀 수 없습니다.
 - 봇의 답을 듣는 중에 패널 아래에서 목소리를 바꾸면 그 봇의 목소리가 바뀝니다.
-- 봇의 목소리를 쓸 수 없게 되면 평소 목소리로 읽습니다. 오프라인 목소리를 온라인으로 바꾸지는 않습니다.
+- 봇에 지정한 목소리를 사용할 수 없으면 평소 목소리로 읽습니다. 오프라인 목소리를 온라인으로 바꾸지는 않습니다.
 - 이 부분은 Orca에 봇이 있어야 나옵니다.
 
 ## 단축키
@@ -58,7 +60,7 @@ Orca 아래쪽 상태 표시줄에서 상태를 볼 수 있습니다. 누르면 
 | **Speak to Me** | 새 답을 읽는 중 |
 | **Speak to Me off** | 꺼 둠 |
 | **Speak to Me: not set up** | 패널을 한 번 열면 시작됩니다 |
-| **Speak to Me: not read** | 다시 시도했는데도 목소리 서비스가 안 됐습니다. `Ctrl+Alt+R`을 누르면 그 답을 읽습니다. |
+| **Speak to Me: not read** | 음성 서비스 오류가 재시도 후에도 해결되지 않아 답을 읽지 못했습니다. `Ctrl+Alt+R`을 눌러 다시 들을 수 있습니다. |
 
 Mac에서는 마지막 단축키가 `Control+Option+R`이고 나머지는 같습니다. Mac에서 한글을 입력하던 중이면 영문으로 바꾼 다음 `Control+M`을 누릅니다.
 
@@ -88,20 +90,25 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 
 1. **Windows와 Linux:** FFmpeg를 설치하고 Orca를 다시 시작합니다. 소리를 낼 때 FFmpeg의 `ffplay`를 씁니다. Mac은 따로 설치할 것이 없습니다.
 
+   Windows에서는 PowerShell을 열어 실행합니다.
+
    ```sh
-   winget install Gyan.FFmpeg    # Windows
-   sudo apt install ffmpeg       # Ubuntu
+   winget install Gyan.FFmpeg
    ```
 
-2. Orca 설정 → Plugins에서 "Speak to Me"를 찾거나 아래 명령을 실행합니다.
+   Ubuntu에서는 터미널을 열어 실행합니다.
+
+   ```sh
+   sudo apt install ffmpeg
+   ```
+
+2. Orca 설정 → Plugins에서 "Speak to Me"를 검색합니다. 검색되지 않으면 커뮤니티 마켓플레이스를 먼저 추가합니다. 주소는 `https://github.com/stablyai/orca-community-plugins.git`, ref는 `main`입니다. 다시 검색하거나, 터미널을 열어(필요하면 Orca 설정 → General에서 CLI를 등록합니다) 아래 명령을 실행합니다.
 
    ```sh
    orca plugin install impinethanku/speak-to-me-for-orca
    ```
 
    Linux에서는 `orca` 대신 `orca-ide`를 씁니다. Linux의 `orca`는 GNOME 화면 낭독기입니다.
-
-   검색에 안 나오면 커뮤니티 마켓플레이스를 먼저 추가합니다. 주소는 `https://github.com/stablyai/orca-community-plugins.git`, ref는 `main`입니다.
 3. 권한 요청을 승인합니다. Orca의 채팅 파일을 읽고 소리를 내려면 전체 권한이 필요합니다.
 4. **패널을 한 번 엽니다.** 오른쪽 사이드바의 **Speak to Me**입니다. 이때 목소리와 설정이 저장되고, 그 뒤부터 읽습니다. 패널은 다시 닫아도 됩니다.
 
@@ -178,8 +185,8 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 
 ## 개인정보
 
-- 채팅은 내 컴퓨터에서 읽기만 하고 바꾸지 않습니다. 답을 따로 모아 두지도 않습니다. 재생 중인 소리와 오프라인 목소리로 읽을 글은 임시 폴더에 잠깐 있다가 지워집니다.
-- **온라인 목소리**는 읽을 글을 Edge의 소리 내어 읽기에 쓰이는 음성 서비스로 보냅니다. 계정이 필요 없지만, 공식 API가 아니라서 언젠가 안 될 수 있습니다.
+- 채팅은 내 컴퓨터에서 읽기만 하고 바꾸지 않습니다. 답을 따로 모아 두지도 않습니다. 재생이나 Windows 오프라인 음성 처리에 임시 파일이 필요한 경우, 임시 폴더에 만들고 사용 후 삭제합니다.
+- **온라인 목소리**는 읽을 글을 Edge의 소리 내어 읽기에 쓰이는 음성 서비스로 보냅니다. 온라인 목소리를 쓰는 데 별도 계정은 필요하지 않습니다.
 - **오프라인 목소리**는 Windows에 들어 있는 것이고, 아무것도 밖으로 나가지 않습니다.
 
 <details>
@@ -197,8 +204,6 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 - Windows와 Linux에서는 터미널에 `ffplay -version`을 입력해 봅니다. 없다고 나오면 FFmpeg를 설치하고 Orca를 다시 시작합니다.
 - `orca plugin logs impinethanku.speak-to-me`를 실행하면 무엇을 하고 있는지 나옵니다.
 
-Orca의 채팅 파일은 공개된 형식이 아닙니다. Orca가 업데이트되면서 형식이 바뀌면, 플러그인을 업데이트할 때까지 읽지 못할 수 있습니다.
-
 플러그인을 완전히 끄려면 `orca plugin disable impinethanku.speak-to-me`를 실행합니다.
 
 ## 의견
@@ -207,4 +212,4 @@ Orca의 채팅 파일은 공개된 형식이 아닙니다. Orca가 업데이트�
 
 ## 만든 사람들
 
-Speak to Me는 Adam Sadler의 [Whalesong](https://github.com/adamski93/whalesong-for-orca)을 바탕으로 만들었습니다. Whalesong은 사이드바 패널의 답마다 재생 버튼을 달아 줍니다. Speak to Me는 여기에 모든 채팅을 뒤에서 읽어 주는 기능, 봇 목소리, 단축키, 상태 표시줄 스위치, 오프라인 목소리를 더했습니다. 음성 서비스에 연결하고 재생하는 부분은 [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud)에서 왔습니다. 둘 다 MIT 라이선스이고, 고지는 [LICENSE](LICENSE)에 있습니다. 개발 메모는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+Speak to Me는 Adam Sadler의 [Whalesong](https://github.com/adamski93/whalesong-for-orca)을 바탕으로 만들었습니다. Whalesong은 사이드바 패널의 답마다 재생 버튼을 달아 줍니다. Speak to Me는 여기에 사이드바를 닫아도 여러 채팅의 새 답을 읽어 주는 기능, 봇별 목소리, 단축키, 상태 표시줄 스위치, 오프라인 목소리를 더했습니다. 음성 서비스에 연결하고 재생하는 부분은 [Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud)에서 왔습니다. 둘 다 MIT 라이선스이고, 고지는 [LICENSE](LICENSE)에 있습니다. 개발 메모는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
