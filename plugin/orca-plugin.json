@@ -4,8 +4,10 @@
   "execution": "trusted-worker",
   "id": "speak-to-me",
   "name": "Speak to Me for Orca",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Hear your agents' replies read aloud as soon as they finish, from every chat, even with the sidebar closed. Offline Windows voices or Edge's online voices. Based on Whalesong.",
+  "repository": "https://github.com/impinethanku/speak-to-me-for-orca",
+  "cover": { "path": "images/cover.png", "alt": "Speak to Me: a large play button next to a reply being read aloud, with the current word marked" },
   "author": { "name": "impinethanku, based on Whalesong by Adam Sadler" },
   "license": "MIT",
   "engines": { "orca": ">=1.4.248" },
@@ -22,11 +24,13 @@
     ],
     "commands": [
       { "id": "speakToMe.latest", "title": "Speak to Me: Read the latest reply (or stop)" },
+      { "id": "speakToMe.skip", "title": "Speak to Me: Skip what is being read" },
       { "id": "speakToMe.toggleAutoRead", "title": "Speak to Me: Turn reading new replies aloud off or on" }
     ],
     "keybindings": [
-      { "command": "speakToMe.latest", "key": "Mod+Alt+R" },
-      { "command": "speakToMe.toggleAutoRead", "key": "Mod+Alt+M" }
+      { "command": "speakToMe.latest", "key": "Ctrl+Alt+R" },
+      { "command": "speakToMe.skip", "key": "DoubleTap+Ctrl" },
+      { "command": "speakToMe.toggleAutoRead", "key": "Ctrl+M" }
     ],
     "statusBarItems": [
       {
@@ -34,7 +38,7 @@
         "text": "Speak to Me",
         "icon": "play",
         "tone": "accent",
-        "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+        "tooltip": "Reading new replies aloud. Click to turn off (Ctrl+M).",
         "command": "speakToMe.toggleAutoRead"
       }
     ]

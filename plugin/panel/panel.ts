@@ -1,6 +1,5 @@
 /**
- * The panel: every agent reply as a card with its own play button, a paste box for anything else,
- * and the settings. The frame has no network and no files, so replies and audio both come from
+ * The panel: every agent reply with its own play button, and the settings. The frame has no network and no files, so replies and audio both come from
  * the plugin's worker through `orca.plugin.request`.
  *
  * Playback is the Read Aloud plugin's player (MIT, github.com/shu-vro/orca-read-aloud): one
@@ -11,6 +10,7 @@
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
+import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
 
 /** Sentences synthesized ahead of the one playing, one request at a time (the service throttles bursts). */
 const PREFETCH = 6;
@@ -26,6 +26,8 @@ const LIST_MS = 15_000;
 
 const defaults = {
   voice: "en-US-AvaMultilingualNeural",
+  /** Bot folder name -> the voice for that bot's replies, instead of `voice`. */
+  botVoices: {} as Record<string, string>,
   /** Percent relative to the voice's normal speed. */
   rate: 0,
   /** Hz relative to the voice's normal pitch. */
@@ -34,21 +36,16 @@ const defaults = {
   volume: 0,
   wordHighlight: true,
   autoRead: true,
-  pasteRead: true,
   notes: true,
-  include: "answer" as "answer" | "full",
   rules: { ...defaultRules } as SpeechRules,
-  /** Left tab: the chat on screen in Orca. Right tab: the one picked from the list. */
-  mode: "current" as "current" | "other",
-  /** The conversation picked under "Other chats". */
-  picked: "",
+  /** Bots (by folder name) and words that are not read aloud. */
+  mutedBots: [] as string[],
+  mutedWords: [] as string[],
   /** Voice short names, in the order they were starred. */
   favourites: [] as string[],
-  /** Speed, pitch and volume remembered per voice; `rate`/`pitch`/`volume` above are the current voice's. */
-  tuning: {} as Record<string, Tuning>,
 };
-type Tuning = { rate: number; pitch: number; volume: number };
-const NEUTRAL: Tuning = { rate: 0, pitch: 0, volume: 0 };
+/** The voice's own speed, pitch and loudness. */
+const NEUTRAL = { rate: 0, pitch: 0, volume: 0 };
 type Settings = typeof defaults;
 type Voice = { ShortName: string; Locale: string; Gender: string };
 type Clip = { buffer: AudioBuffer; words: Word[]; length: number };
@@ -78,40 +75,41 @@ const ui = {
   next: $<HTMLButtonElement>("next"),
   stop: $<HTMLButtonElement>("stop"),
   progress: $("progress"),
-  conversation: $<HTMLSelectElement>("conversation"),
-  following: $("following"),
   replies: $("replies"),
   empty: $("empty"),
-  input: $<HTMLTextAreaElement>("input"),
-  pasteReader: $("paste-reader"),
-  edit: $<HTMLButtonElement>("edit"),
-  clear: $<HTMLButtonElement>("clear"),
-  readPaste: $<HTMLButtonElement>("read-paste"),
   voice: $<HTMLSelectElement>("voice"),
-  include: $<HTMLSelectElement>("include"),
   reset: $<HTMLButtonElement>("reset"),
 };
 
 const stored = load<Partial<Settings>>("settings", {});
 const MAX_FAVOURITES = 10;
-let settings: Settings = { ...defaults, ...stored, rules: { ...defaultRules, ...(stored.rules ?? {}) }, tuning: { ...(stored.tuning ?? {}) } };
-// Settings saved before tuning was per voice: what was set belongs to the voice in use then.
-if (!settings.tuning[settings.voice]) {
+let settings: Settings = { ...defaults, ...stored, rules: { ...defaultRules, ...(stored.rules ?? {}) } };
+// Speed, pitch and volume used to be kept per voice. They now stay as set whichever voice is picked:
+// when the voice in use had none, carry over what was set for another.
+const perVoice = (stored as { tuning?: Record<string, typeof NEUTRAL> }).tuning;
+if (perVoice) {
   const { rate, pitch, volume } = settings;
-  if (rate || pitch || volume) settings.tuning[settings.voice] = { rate, pitch, volume };
+  if (!rate && !pitch && !volume) settings = { ...settings, ...(perVoice[settings.voice] ?? Object.values(perVoice)[0] ?? NEUTRAL) };
+  delete (settings as { tuning?: unknown }).tuning;
+  save("settings", settings);
+}
+
+// One time: links and IDs are left out unless asked for. What was saved before was the old default.
+if (!load("rulesPatched", false)) {
+  const { links, ids } = settings.rules;
+  settings.rules = { ...settings.rules, links: links === "domain" ? "skip" : links, ids: ids === "mention" ? "skip" : ids };
+  save("settings", settings);
+  save("rulesPatched", true);
 }
 
 // One time: start at 1.25x speed (the Speed setting still changes it).
 if (!load("speedPatched", false)) {
-  if (!settings.rate && !settings.tuning[settings.voice]) {
+  if (!settings.rate) {
     settings.rate = 25;
-    settings.tuning[settings.voice] = { rate: 25, pitch: settings.pitch, volume: settings.volume };
     save("settings", settings);
   }
   save("speedPatched", true);
 }
-
-const tuningFor = (voice: string): Tuning => ({ ...NEUTRAL, ...(settings.tuning[voice] ?? {}) });
 
 function errorText(error: unknown): string {
   const { code, message } = (error ?? {}) as { code?: string; message?: string };
@@ -120,8 +118,10 @@ function errorText(error: unknown): string {
   return message || String(error);
 }
 
+/** Only what the controls and the progress bar don't already show; empty hides the line. */
 function setStatus(text: string, error = false) {
   ui.status.textContent = text;
+  ui.status.hidden = !text;
   ui.status.classList.toggle("error", error);
   ui.status.title = text;
 }
@@ -140,10 +140,16 @@ const inflight = new Map<string, { index: number; controller: AbortController }>
 
 let sentences: Sentence[] = [];
 let spans: HTMLSpanElement[] = [];
-/** The element the sentences are drawn in: a reply card's reader or the paste reader. */
+/** The element the sentences are drawn in: a reply card's reader. */
 let stage: HTMLElement | undefined;
-/** What is loaded: a reply id, "paste", or undefined. */
+/** What is loaded: a reply id, or undefined. */
 let owner: string | undefined;
+/** The bot (folder name) whose reply is loaded, and the one whose chat is shown. */
+let ownerBot: string | undefined;
+let shownBot: string | undefined;
+/** The bot the player is about: the one being read, else the one shown. */
+const playerBot = () => (state === "idle" ? shownBot : ownerBot);
+const voiceFor = (bot: string | undefined, from = settings) => (bot && from.botVoices[bot]) || from.voice;
 let index = 0;
 /** Bumped on every seek or stop, so work started for an earlier position knows it is stale. */
 let generation = 0;
@@ -153,6 +159,12 @@ let startedAt = 0;
 let offset = 0;
 let state: "idle" | "loading" | "playing" | "paused" = "idle";
 let following = false;
+/** The reply the worker was last told this panel is playing. */
+let told: string | undefined;
+/** Its first sound came, or the person stopped it before that: it counts as heard. */
+let sounded = false;
+/** The bot's own voice failed for this reply, so the usual one reads the rest. */
+let fellBack = false;
 
 const wordHighlight = "Highlight" in window && CSS.highlights ? new Highlight() : undefined;
 if (wordHighlight) CSS.highlights.set("speak-word", wordHighlight);
@@ -174,20 +186,45 @@ function setState(next: typeof state) {
   const label = sounding ? "Pause" : "Play";
   ui.toggle.setAttribute("aria-label", label);
   ui.toggle.title = `${label} (Space)`;
-  ui.stop.disabled = !active;
+  $("while-playing").hidden = !active;
   ui.prev.disabled = !active || index <= 0;
   ui.next.disabled = !active || index >= sentences.length - 1;
   const progress = active && sentences.length ? ((index + (next === "playing" ? 1 : 0)) / sentences.length) * 100 : 0;
   ui.progress.style.width = `${progress}%`;
-  if (next === "playing") setStatus(`Sentence ${index + 1} of ${sentences.length}`);
+  if (next === "playing" || next === "paused") setStatus(fellBack ? "This bot's voice is not available. Reading in the usual one." : "");
   if (next === "loading") setStatus("Loading…");
-  if (next === "paused") setStatus("Paused");
   for (const card of cards.values()) {
     const mine = card.dataset.id === owner;
     card.classList.toggle("active", mine && active);
     card.classList.toggle("sounding", mine && sounding);
     card.querySelector(".play")?.setAttribute("aria-label", mine && sounding ? "Pause this reply" : "Play this reply");
   }
+  if (switchShows !== playerBot()) renderVoiceSwitch();
+  // The worker keeps quiet meanwhile, and does not read this reply again by itself.
+  tell(sounding ? owner : undefined);
+}
+
+function tell(id: string | undefined) {
+  const now = id && `${id} ${sounded}`;
+  if (now === told) return;
+  told = now;
+  toldFinished = !!id && finishedReply(id);
+  request("playing", describe(id)).catch(() => {});
+}
+/** Once another chat is shown its replies are gone from the list; what was known then still holds. */
+let toldFinished = false;
+const finishedReply = (id: string) => {
+  const reply = replies.find((r) => r.id === id);
+  return reply ? (reply.ready ?? reply.done) : toldFinished;
+};
+const describe = (id: string | undefined): Record<string, string | boolean> => (id ? { id, sounded, finished: finishedReply(id) } : {});
+const playingNow = () => describe(state === "playing" || state === "loading" ? owner : undefined);
+
+/** Stopped by the person while still loading: they don't want it read by the worker a moment later. */
+function dismiss() {
+  if (state !== "loading" || sounded) return;
+  sounded = true;
+  tell(owner);
 }
 
 /** Draws `text` as clickable sentences inside `into`. */
@@ -233,13 +270,24 @@ async function make(text: string, { voice, rate, pitch, volume }: Settings, sign
 }
 
 function clip(i: number): Promise<Clip> {
-  const { voice, rate, pitch, volume } = settings;
+  const own = voiceFor(ownerBot);
+  const voice = fellBack ? settings.voice : own;
+  const { rate, pitch, volume } = settings;
   const key = [voice, rate, pitch, volume, sentences[i].text].join("|");
   let pending = cache.get(key);
   cache.delete(key);
   if (!pending) {
     const controller = new AbortController();
-    pending = make(sentences[i].text, settings, controller.signal);
+    const text = sentences[i].text;
+    const mine = owner;
+    pending = make(text, { ...settings, voice }, controller.signal).catch(async (error) => {
+      // An offline voice never turns into an online one: that would send the text out.
+      if (voice === settings.voice || (isWin(voice) && !isWin(settings.voice)) || controller.signal.aborted) throw error;
+      const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
+      cache.delete(key); // it holds the usual voice, which can be changed
+      if (!controller.signal.aborted && owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
+      return usual;
+    });
     inflight.set(key, { index: i, controller });
     pending.catch(() => cache.delete(key)).finally(() => inflight.get(key)?.controller === controller && inflight.delete(key));
   }
@@ -272,6 +320,7 @@ function sound() {
   };
   startedAt = context.currentTime - offset;
   source.start(0, offset, Math.max(0, playing.length - offset));
+  sounded = true;
   setState("playing");
   if (!following) {
     following = true;
@@ -284,7 +333,7 @@ function mark(i: number) {
   const span = spans[i];
   if (!span) return;
   const box = span.getBoundingClientRect();
-  if (box.top < 0 || box.bottom > innerHeight - 110) {
+  if (box.top < 0 || box.bottom > document.querySelector(".player")!.getBoundingClientRect().top) {
     const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     span.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
   }
@@ -341,15 +390,24 @@ function finish() {
   spans.forEach((span) => span.classList.remove("current"));
   index = 0;
   setState("idle");
-  setStatus("Finished");
-  ui.progress.style.width = "100%";
+  setStatus("");
+  ui.progress.style.width = "0%";
   context.suspend();
+  dropLeftover();
+}
+
+/** A reply of another chat stays only while it is read; then Play means this chat again. */
+function dropLeftover() {
+  if (!owner || state !== "idle" || replies.some((r) => r.id === owner)) return;
+  cards.get(owner)?.remove();
+  cards.delete(owner);
+  owner = undefined;
 }
 
 function stop() {
   if (state === "idle") return;
+  dismiss();
   finish();
-  setStatus("Ready");
   ui.progress.style.width = "0%";
 }
 
@@ -361,6 +419,7 @@ function start(i = 0) {
 }
 
 function pause() {
+  dismiss();
   if (state === "loading") generation++;
   else if (node) {
     offset = context.currentTime - startedAt;
@@ -380,6 +439,8 @@ function resume() {
 function load_(id: string, text: string, into: HTMLElement): boolean {
   stop();
   owner = id;
+  sounded = fellBack = false;
+  ownerBot = shownBot;
   stageText(text, into);
   if (!sentences.length) {
     setStatus("Nothing to read in that.");
@@ -409,7 +470,7 @@ function seek(delta: number) {
 // =====================================================================================
 
 let conversations: Conversation[] = [];
-/** The conversation shown: what the worker resolved "current" to, or the one picked. */
+/** The conversation shown: what the worker resolved "current" to. */
 let shownConversation: string | null = null;
 /** How the worker found the current chat: tab, folder, latest or empty-chat. */
 let shownHow = "";
@@ -419,13 +480,14 @@ const cards = new Map<string, HTMLElement>();
 /** Replies already finished when first seen, or already read automatically: never auto-read. */
 const settled = new Set<string>();
 
-const spokenText = (reply: Reply) => speakable(settings.include === "full" ? reply.full : reply.answer, settings.rules);
-const shownText = (reply: Reply) => stripMarkdown(settings.include === "full" ? reply.full : reply.answer);
+const spokenText = (reply: Reply) => speakable(reply.answer, settings.rules);
+/** A short preview drops the blank lines, so its few lines all hold text; "Show all" has the paragraphs. */
+const shownText = (reply: Reply, whole: boolean) => {
+  const text = stripMarkdown(reply.answer);
+  return whole ? text : text.replace(/\n\s*\n/g, "\n");
+};
 
-const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", gemini: "Gemini", dsh: "DeepSeek" };
-const agentName = (agent: string) => agentNames[agent] ?? agent.charAt(0).toUpperCase() + agent.slice(1);
-
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
 function ago(ms: number): string {
   if (!ms) return "";
   const seconds = Math.round((ms - Date.now()) / 1000);
@@ -436,35 +498,14 @@ function ago(ms: number): string {
   return rtf.format(Math.round(seconds / 86400), "day");
 }
 
-function describe(c: Conversation): string {
-  const where = c.place ? ` · ${c.place}` : "";
-  const kind = c.source === "terminal" ? " (terminal)" : "";
-  return `${agentName(c.agent)}${kind}${where} — ${c.title}`;
-}
+const CURRENT = "current";
 
-/** When the person last talked to it: their last message, else the agent's last activity. */
-const lastTalked = (c: Conversation) => c.askedAt || c.updatedAt;
-
-function renderConversations() {
-  // Other chats: most recently talked to first.
-  const sorted = [...conversations].sort((a, b) => lastTalked(b) - lastTalked(a));
-  const options = sorted.map((c) => new Option(`${describe(c)} · ${ago(lastTalked(c))}`, c.id));
-  if (settings.picked && !conversations.some((c) => c.id === settings.picked)) {
-    options.unshift(new Option("(A conversation no longer listed)", settings.picked));
-  }
-  ui.conversation.replaceChildren(...options);
-  if (settings.picked) ui.conversation.value = settings.picked;
-
+/** Says whose replies these are only when no chat is on screen and the worker had to guess. */
+function renderGuess() {
   const shown = conversations.find((c) => c.id === shownConversation);
-  let note = "";
-  if (settings.mode === "current") {
-    if (shownHow === "empty-chat") note = "The chat on screen has no replies yet.";
-    else if (shown && shownHow === "tab") note = describe(shown);
-    else if (shown && shownHow === "folder") note = `${describe(shown)} (the last chat in this workspace)`;
-    else if (shown) note = `No chat tab open, so showing the one you last typed in: ${describe(shown)}`;
-  }
-  ui.following.textContent = note;
-  ui.following.hidden = !note;
+  const guessed = shown && (shownHow === "folder" || shownHow === "latest");
+  $("guess").hidden = !guessed;
+  if (guessed) $("guess").textContent = `No chat on screen. Last used: ${shown.title}`;
 }
 
 const PLAY_ICON = `<svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
@@ -485,6 +526,8 @@ function makeCard(reply: Reply): HTMLElement {
   card.querySelector(".more")!.addEventListener("click", () => {
     const open = card.classList.toggle("expanded");
     card.querySelector(".more")!.textContent = open ? "Show less" : "Show all";
+    const reply = replies.find((x) => x.id === card.dataset.id);
+    if (reply) fillCard(card, reply);
   });
   return card;
 }
@@ -495,7 +538,7 @@ function fillCard(card: HTMLElement, reply: Reply) {
   ask.title = reply.prompt;
   card.querySelector("time")!.textContent = ago(reply.at);
   const preview = card.querySelector<HTMLElement>(".preview")!;
-  const text = shownText(reply);
+  const text = shownText(reply, card.classList.contains("expanded"));
   if (preview.textContent !== text) preview.textContent = text;
   card.querySelector<HTMLElement>(".writing")!.hidden = reply.done;
 }
@@ -589,51 +632,59 @@ async function listConversations(force = false) {
   try {
     const answer = await request<{ conversations: Conversation[]; problems: string[]; engine: string }>("conversations", { force });
     conversations = answer.conversations;
-    $("engine").textContent = `Reading chats with ${answer.engine}.`;
     if (answer.problems.length) setStatus(answer.problems.join(" "), true);
-    renderConversations();
+    renderGuess();
   } catch (error) {
     setStatus(errorText(error), true);
   }
 }
 
 let pulsing = false;
+/** Asked for while one was under way: settings may have changed since it was sent. */
+let pulseAgain = false;
 /** The error the last pulse put in the status line; the next one that works takes it away. */
 let pulseError = "";
 async function pulse() {
   // Keeps checking while the panel is hidden behind another tab, so replies are still read aloud.
-  if (pulsing) return;
+  if (pulsing) return void (pulseAgain = true);
   pulsing = true;
+  pulseAgain = false;
   try {
-    const wanted = settings.mode === "current" ? "current" : settings.picked || ui.conversation.value || "current";
-    const { conversationId, fingerprint, how, muted } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean }>("pulse", {
-      conversationId: wanted,
+    const { conversationId, fingerprint, how, muted, bot } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string | null }>("pulse", {
+      conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
+      playing: playingNow(),
       prefs: {
         autoRead: settings.autoRead,
-        wanted,
-        include: settings.include,
+        wanted: CURRENT,
+        include: "answer",
         notes: settings.notes,
         rules: settings.rules,
+        mutedBots: settings.mutedBots,
+        mutedWords: settings.mutedWords,
         voice: settings.voice,
+        botVoices: settings.botVoices,
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
         volume: signed(settings.volume, "%"),
       },
     });
     if (typeof muted === "boolean") $<HTMLInputElement>("autoRead").checked = !muted;
+    shownBot = bot ?? undefined;
+    if (switchShows !== playerBot()) renderVoiceSwitch();
     if (how !== shownHow) {
       shownHow = how;
-      renderConversations();
+      renderGuess();
     }
     if (conversationId !== shownConversation) {
       shownConversation = conversationId;
       shownFingerprint = "";
       if (owner && !replies.some((r) => r.id === owner)) stop();
       replies = [];
+      dropLeftover();
       for (const [id, card] of cards) if (id !== owner) (card.remove(), cards.delete(id));
-      renderConversations();
+      renderGuess();
     }
     if (fingerprint !== shownFingerprint) {
       shownFingerprint = fingerprint;
@@ -644,106 +695,39 @@ async function pulse() {
         throw error;
       }
     } else if (replies.length) autoRead(replies);
-    if (pulseError && ui.status.textContent === pulseError) setStatus("Ready");
+    if (pulseError && ui.status.textContent === pulseError) setStatus("");
     pulseError = "";
   } catch (error) {
     setStatus((pulseError = errorText(error)), true);
   } finally {
     pulsing = false;
+    if (pulseAgain) void pulse();
   }
 }
 
-ui.conversation.addEventListener("change", () => {
-  settings.picked = ui.conversation.value;
-  save("settings", settings);
-  shownFingerprint = "";
-  pulse();
-});
-
 // =====================================================================================
-// Paste
+// Views, transport, keys
 // =====================================================================================
 
-function readPaste() {
-  const raw = ui.input.value;
-  save("text", raw);
-  ui.pasteReader.hidden = false;
-  ui.input.hidden = true;
-  ui.edit.hidden = false;
-  if (!load_("paste", speakable(raw, settings.rules), ui.pasteReader)) showEditor();
-}
+type View = "replies" | "settings";
 
-function showEditor() {
-  if (owner === "paste") stop();
-  ui.pasteReader.hidden = true;
-  ui.input.hidden = false;
-  ui.edit.hidden = true;
-  ui.input.focus();
-}
-
-ui.readPaste.addEventListener("click", readPaste);
-ui.edit.addEventListener("click", showEditor);
-ui.clear.addEventListener("click", () => {
-  ui.input.value = "";
-  save("text", "");
-  showEditor();
-  setStatus("Ready");
-});
-ui.input.value = load("text", "");
-ui.input.addEventListener("input", () => save("text", ui.input.value));
-ui.input.addEventListener("paste", () => {
-  if (!settings.pasteRead || ui.input.value.trim()) return;
-  setTimeout(readPaste); // let the paste land first; the paste is the gesture audio needs
-});
-ui.input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    event.preventDefault();
-    readPaste();
-  }
-});
-
-// =====================================================================================
-// Tabs, transport, keys
-// =====================================================================================
-
-type View = "replies" | "paste" | "settings";
-let view: View = "replies";
-
-/** Replies is the main view; Paste and Settings open from the icons and close back to it. */
 function showView(next: View) {
-  view = next;
-  for (const name of ["replies", "paste", "settings"] as View[]) $(`view-${name}`).hidden = name !== next;
-  $("open-paste").setAttribute("aria-pressed", String(next === "paste"));
-  $("open-settings").setAttribute("aria-pressed", String(next === "settings"));
-  for (const mode of ["current", "other"] as const) {
-    $(`mode-${mode}`).setAttribute("aria-selected", String(next === "replies" && settings.mode === mode));
-  }
-  $<HTMLElement>("picker").hidden = settings.mode !== "other";
-  save("view", next);
+  $("view-replies").hidden = next !== "replies";
+  $("view-settings").hidden = next !== "settings";
+  scrollTo(0, 0);
   if (next === "replies") requestAnimationFrame(measure);
 }
 
-function setMode(mode: Settings["mode"]) {
-  const changed = mode !== settings.mode;
-  settings.mode = mode;
-  if (mode === "other" && !settings.picked) {
-    // Start on the most recently talked-to chat that isn't the one on screen.
-    const other = [...conversations].sort((a, b) => lastTalked(b) - lastTalked(a)).find((c) => c.id !== shownConversation);
-    settings.picked = other?.id ?? "";
-  }
-  save("settings", settings);
+$("open-settings").addEventListener("click", () => {
+  showView("settings");
+  $("close-settings").focus();
+  loadBots();
+  loadShortcuts();
+});
+$("close-settings").addEventListener("click", () => {
   showView("replies");
-  renderConversations();
-  if (changed) {
-    shownFingerprint = "";
-    pulse();
-  }
-}
-
-$("mode-current").addEventListener("click", () => setMode("current"));
-$("mode-other").addEventListener("click", () => setMode("other"));
-$("open-paste").addEventListener("click", () => showView(view === "paste" ? "replies" : "paste"));
-$("open-settings").addEventListener("click", () => showView(view === "settings" ? "replies" : "settings"));
+  $("open-settings").focus();
+});
 
 ui.toggle.addEventListener("click", toggle);
 ui.stop.addEventListener("click", stop);
@@ -752,7 +736,7 @@ ui.next.addEventListener("click", () => seek(1));
 
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
-  if (target.closest("textarea, input, select, button") || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (target.closest("input, select, button, summary") || event.metaKey || event.ctrlKey || event.altKey) return;
   const actions: Record<string, () => void> = { " ": toggle, ArrowLeft: () => seek(-1), ArrowRight: () => seek(1), Escape: stop };
   const action = actions[event.key];
   if (!action) return;
@@ -761,6 +745,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 orca.plugin.on("latest", () => playLatest());
+orca.plugin.on("skip", () => stop());
 
 // =====================================================================================
 // Settings
@@ -768,27 +753,15 @@ orca.plugin.on("latest", () => playLatest());
 
 function setSettings(patch: Partial<Settings>) {
   const before = settings;
-  let next: Settings = { ...settings, ...patch, rules: { ...settings.rules, ...(patch.rules ?? {}) } };
-  const tuned = "rate" in patch || "pitch" in patch || "volume" in patch;
-  if (next.voice !== before.voice && !tuned) {
-    // A different voice brings back its own speed, pitch and volume.
-    next = { ...next, ...tuningFor(next.voice) };
-  } else if (tuned) {
-    const { rate, pitch, volume } = next;
-    const isNeutral = !rate && !pitch && !volume;
-    const tuning = { ...next.tuning };
-    if (isNeutral) delete tuning[next.voice];
-    else tuning[next.voice] = { rate, pitch, volume };
-    next = { ...next, tuning };
-  }
-  settings = next;
+  settings = { ...settings, ...patch, rules: { ...settings.rules, ...(patch.rules ?? {}) } };
   save("settings", settings);
   renderSettings();
-  const audible = (["voice", "rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]);
+  void pulse(); // the worker reads with these settings from here on
+  const audible = (["rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]) || voiceFor(ownerBot, before) !== voiceFor(ownerBot);
+  if (voiceFor(ownerBot, before) !== voiceFor(ownerBot) || before.voice !== settings.voice) fellBack = false;
   if (audible) cancel();
   if (audible && (state === "playing" || state === "loading")) play(index);
   else if (audible && state === "paused") current = undefined;
-  if (before.include !== settings.include) renderReplies();
 }
 
 const speed = (rate: number) => `${(1 + rate / 100).toFixed(2).replace(/\.?0+$/, "")}×`;
@@ -805,8 +778,7 @@ const WIN = "win:";
 const isWin = (shortName: string) => shortName.startsWith(WIN);
 const nameOf = (v: { ShortName: string; Locale: string }) =>
   isWin(v.ShortName) ? v.ShortName.slice(WIN.length).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
-// "Read new replies aloud" is the worker's on/off switch (shared with Ctrl+Alt+M and the status bar item), handled on its own.
-const SWITCHES = ["notes", "pasteRead", "wordHighlight"] as const;
+// "Read new replies aloud" is the worker's on/off switch (shared with Ctrl+M and the status bar item), handled on its own.
 const RULE_SELECTS = ["code", "links", "paths", "ids", "tables"] as const;
 
 function paint(key: Slider, value: number) {
@@ -818,45 +790,30 @@ function paint(key: Slider, value: number) {
 }
 
 function renderSettings() {
-  const v = voiceList.find((x) => x.ShortName === settings.voice);
-  const who = v ? nameOf(v) : "This voice";
-  $("tuning-for").textContent = `${who}'s speed, pitch and volume`;
-  $("tuning-for").title = "Remembered separately for each voice";
-  $<HTMLButtonElement>("tuning-reset").hidden = !settings.tuning[settings.voice];
+  $<HTMLButtonElement>("tuning-reset").hidden = !settings.rate && !settings.pitch && !settings.volume;
   for (const key of Object.keys(sliders) as Slider[]) {
     $<HTMLInputElement>(key).value = String(settings[key]);
     paint(key, settings[key]);
   }
-  for (const key of SWITCHES) $<HTMLInputElement>(key).checked = settings[key];
+  $<HTMLInputElement>("wordHighlight").checked = settings.wordHighlight;
+  $<HTMLSelectElement>("notes").value = settings.notes ? "notes" : "answer";
   for (const key of RULE_SELECTS) $<HTMLSelectElement>(`rule-${key}`).value = settings.rules[key];
   $<HTMLInputElement>("rule-shortCode").checked = settings.rules.shortCode > 0;
   $<HTMLInputElement>("rule-shortCode").disabled = settings.rules.code !== "mention";
-  ui.include.value = settings.include;
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
   const win = isWin(settings.voice);
-  $<HTMLSelectElement>("voice-source").value = win ? "windows" : "edge";
+  $("voice-note").textContent = win
+    ? Object.values(settings.botVoices).some((voice) => !isWin(voice))
+      ? "Runs on this computer. Replies from bots with an online voice are sent to Microsoft."
+      : "Runs on this computer. Nothing you hear is sent anywhere."
+    : "Online voice: the text you hear is sent to Microsoft.";
   const pitch = $<HTMLInputElement>("pitch");
   pitch.disabled = win;
   pitch.title = win ? "Windows voices don't support pitch" : "";
   renderFavourites();
+  renderMuted();
+  renderBotVoices();
 }
-
-$<HTMLSelectElement>("voice-source").addEventListener("change", (e) => {
-  const select = e.target as HTMLSelectElement;
-  const win = select.value === "windows";
-  if (win === isWin(settings.voice)) return;
-  save(win ? "lastEdgeVoice" : "lastWinVoice", settings.voice);
-  const remembered = load<string>(win ? "lastWinVoice" : "lastEdgeVoice", "");
-  const pool = voiceList.filter((v) => isWin(v.ShortName) === win);
-  const pick = pool.find((v) => v.ShortName === remembered) ?? pool.find((v) => v.Locale.startsWith("en")) ?? pool[0];
-  if (!pick) {
-    select.value = win ? "edge" : "windows";
-    return setStatus(win ? "No Windows voices found on this computer." : "Edge voices haven't loaded yet.", true);
-  }
-  setSettings({ voice: pick.ShortName });
-  showVoices(voiceList);
-  hear(0);
-});
 
 $("presets").append(
   ...SPEED_PRESETS.map((rate) => {
@@ -883,7 +840,8 @@ for (const key of Object.keys(sliders) as Slider[]) {
 $<HTMLInputElement>("autoRead").addEventListener("change", (e) => {
   request("setMuted", { muted: !(e.target as HTMLInputElement).checked }).catch((error) => setStatus(errorText(error), true));
 });
-for (const key of SWITCHES) $<HTMLInputElement>(key).addEventListener("change", (e) => setSettings({ [key]: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>("wordHighlight").addEventListener("change", (e) => setSettings({ wordHighlight: (e.target as HTMLInputElement).checked }));
+$<HTMLSelectElement>("notes").addEventListener("change", (e) => setSettings({ notes: (e.target as HTMLSelectElement).value === "notes" }));
 for (const key of RULE_SELECTS) {
   $<HTMLSelectElement>(`rule-${key}`).addEventListener("change", (e) =>
     setSettings({ rules: { ...settings.rules, [key]: (e.target as HTMLSelectElement).value } as SpeechRules }),
@@ -892,12 +850,182 @@ for (const key of RULE_SELECTS) {
 $<HTMLInputElement>("rule-shortCode").addEventListener("change", (e) =>
   setSettings({ rules: { ...settings.rules, shortCode: (e.target as HTMLInputElement).checked ? defaultRules.shortCode || 60 : 0 } }),
 );
-ui.include.addEventListener("change", () => setSettings({ include: ui.include.value as Settings["include"] }));
 ui.voice.addEventListener("change", () => {
   setSettings({ voice: ui.voice.value });
   hear();
 });
 $("hear").addEventListener("click", () => hear(0));
+
+// ---------- bots and words not read aloud ----------
+
+let bots: { folder: string; name: string }[] = [];
+
+async function loadBots() {
+  try {
+    bots = await request<typeof bots>("bots");
+    renderMuted();
+    renderBotVoices();
+  } catch (error) {
+    setStatus(errorText(error), true);
+  }
+}
+
+const CROSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
+
+function tags(box: HTMLElement, items: { value: string; text: string }[], remove: (value: string) => void) {
+  box.hidden = !items.length;
+  box.replaceChildren(
+    ...items.map(({ value, text }) => {
+      const tag = document.createElement("button");
+      tag.type = "button";
+      tag.className = "tag";
+      tag.title = `Read ${text} aloud again`;
+      tag.setAttribute("aria-label", tag.title);
+      const name = document.createElement("span");
+      name.textContent = text;
+      tag.append(name);
+      tag.insertAdjacentHTML("beforeend", CROSS);
+      tag.addEventListener("click", () => remove(value));
+      return tag;
+    }),
+  );
+}
+
+const botTitle = (folder: string) => bots.find((bot) => bot.folder === folder)?.name ?? folder;
+
+function renderMuted() {
+  const { mutedBots, mutedWords } = settings;
+  const others = bots.filter((bot) => !mutedBots.includes(bot.folder));
+  const select = $<HTMLSelectElement>("mute-bot");
+  select.replaceChildren(new Option(others.length ? "Add a bot…" : "No more bots", ""), ...others.map((bot) => new Option(bot.name, bot.folder)));
+  select.disabled = !others.length;
+  tags($("muted-bots"), mutedBots.map((value) => ({ value, text: botTitle(value) })), (value) => setSettings({ mutedBots: settings.mutedBots.filter((x) => x !== value) }));
+  tags($("muted-words"), mutedWords.map((value) => ({ value, text: value })), (value) => setSettings({ mutedWords: settings.mutedWords.filter((x) => x !== value) }));
+  const skipLines = settings.rules.skipLines ?? [];
+  tags($("skipped-lines"), skipLines.map((value) => ({ value, text: value })), (value) => setSkipLines(skipLines.filter((x) => x !== value)));
+}
+const setSkipLines = (skipLines: string[]) => setSettings({ rules: { ...settings.rules, skipLines } });
+
+$<HTMLSelectElement>("mute-bot").addEventListener("change", (e) => {
+  const folder = (e.target as HTMLSelectElement).value;
+  if (folder) setSettings({ mutedBots: [...settings.mutedBots, folder] });
+});
+// "change" comes with Enter and when the box is left, never in the middle of composing a Korean or Japanese word.
+function wordBox(id: string, list: () => string[], store: (words: string[]) => void) {
+  $<HTMLInputElement>(id).addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const word = input.value.trim();
+    input.value = "";
+    if (word && !list().some((x) => x.toLowerCase() === word.toLowerCase())) store([...list(), word]);
+  });
+}
+wordBox("mute-word", () => settings.mutedWords, (mutedWords) => setSettings({ mutedWords }));
+wordBox("skip-line", () => settings.rules.skipLines ?? [], setSkipLines);
+
+// ---------- a voice for each bot ----------
+
+let botRows = "";
+
+/** One row per bot with its own voice. Rebuilt only when the bots or voices on offer change, so a list in use keeps the keyboard. */
+function renderBotVoices() {
+  const own = Object.keys(settings.botVoices);
+  const others = bots.filter((bot) => !own.includes(bot.folder));
+  $("bot-voices-group").hidden = !bots.length && !own.length;
+  const key = JSON.stringify([own.map(botTitle), others, [...ui.voice.options].map((o) => [o.value, o.text])]);
+  if (key !== botRows) {
+    botRows = key;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset.bot;
+    const add = $<HTMLSelectElement>("bot-voice");
+    add.replaceChildren(new Option(others.length ? "Add a bot…" : "No more bots", ""), ...others.map((bot) => new Option(bot.name, bot.folder)));
+    add.disabled = !others.length;
+    $("bot-voices").replaceChildren(...own.map(botVoiceRow));
+    if (focused) $("bot-voices").querySelector<HTMLElement>(`select[data-bot="${CSS.escape(focused)}"]`)?.focus();
+  }
+  for (const select of $("bot-voices").querySelectorAll("select")) {
+    const voice = settings.botVoices[select.dataset.bot!];
+    if (!voice) continue;
+    if (![...select.options].some((o) => o.value === voice)) select.prepend(new Option(`${voice} (not available)`, voice));
+    select.value = voice;
+  }
+}
+
+function botVoiceRow(folder: string): HTMLElement {
+  const name = botTitle(folder);
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<span class="bot-name"></span><div class="voice-pick"><span class="select"><select></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span><button type="button" class="icon-button">${CROSS}</button></div>`;
+  const label = row.querySelector<HTMLElement>(".bot-name")!;
+  label.textContent = label.title = name;
+  const select = row.querySelector("select")!;
+  select.dataset.bot = folder;
+  select.setAttribute("aria-label", `Voice for ${name}`);
+  select.append(...[...ui.voice.children].map((group) => group.cloneNode(true)));
+  select.addEventListener("change", () => {
+    setSettings({ botVoices: { ...settings.botVoices, [folder]: select.value } });
+    hear(350, select.value);
+  });
+  const remove = row.querySelector("button")!;
+  remove.title = `Read ${name} in the usual voice`;
+  remove.setAttribute("aria-label", remove.title);
+  remove.addEventListener("click", () => {
+    const { [folder]: _gone, ...botVoices } = settings.botVoices;
+    setSettings({ botVoices });
+    $("bot-voice").focus();
+  });
+  return row;
+}
+
+$<HTMLSelectElement>("bot-voice").addEventListener("change", (e) => {
+  const folder = (e.target as HTMLSelectElement).value;
+  if (!folder) return;
+  setSettings({ botVoices: { ...settings.botVoices, [folder]: settings.voice } });
+  $("bot-voices").querySelector<HTMLElement>(`select[data-bot="${CSS.escape(folder)}"]`)?.focus();
+});
+
+// ---------- shortcuts ----------
+
+type Shortcuts = { current: Record<Command, string>; defaults: string[]; groups: { group: string; keys: string[] }[]; platform: string };
+const pickers = [...document.querySelectorAll<HTMLSelectElement>("[data-shortcut]")];
+
+/** Each list holds the keys Orca leaves free, without the ones the other two use. */
+function showShortcuts({ current, defaults, groups, platform }: Shortcuts) {
+  const option = (key: string) => new Option(keyLabel(key, platform), key);
+  for (const picker of pickers) {
+    const mine = picker.dataset.shortcut as Command;
+    const others = Object.entries(current).flatMap(([command, key]) => (command === mine ? [] : [key]));
+    const groupElements = groups.map(({ group, keys }) => {
+      const element = document.createElement("optgroup");
+      element.label = group;
+      element.append(...keys.filter((key) => !others.includes(key)).map(option));
+      return element;
+    });
+    // The key in use stays on offer even when it is not in the free list, and so does the default unless something else took it.
+    const extra = [...new Set([current[mine], ...defaults.filter((key) => key === DEFAULTS[mine])])].filter((key) => key && !others.includes(key) && !groups.some((g) => g.keys.includes(key)));
+    picker.replaceChildren(...extra.map(option), ...groupElements, new Option("None", ""));
+    picker.value = current[mine];
+    picker.disabled = !groups.length;
+  }
+}
+
+async function loadShortcuts() {
+  try {
+    showShortcuts(await request<Shortcuts>("shortcuts"));
+  } catch (error) {
+    setStatus(errorText(error), true);
+  }
+}
+
+for (const picker of pickers) {
+  picker.addEventListener("change", async () => {
+    try {
+      showShortcuts(await request<Shortcuts>("setShortcut", { command: picker.dataset.shortcut!, key: picker.value }));
+      setStatus("Shortcut saved.");
+    } catch (error) {
+      setStatus(errorText(error), true);
+      loadShortcuts();
+    }
+  });
+}
 
 // ---------- voice preview ----------
 
@@ -922,21 +1050,21 @@ function hear(delay = 350, voice = settings.voice) {
     const name = known ? nameOf(known).split(" ")[0] : "your voice";
     setStatus(`Previewing ${name}…`);
     try {
-      const clip = await make(`Hi, I'm ${name}. This is how I'll sound reading your replies.`, { ...settings, voice, ...tuningFor(voice) }, controller.signal);
+      const clip = await make(`Hi, I'm ${name}. This is how I'll sound reading your replies.`, { ...settings, voice }, controller.signal);
       if (controller.signal.aborted || state === "playing" || state === "loading") return;
       const source = (sample = context.createBufferSource());
       source.buffer = clip.buffer;
       source.connect(context.destination);
-      source.onended = () => sample === source && state === "idle" && setStatus("Ready");
+      source.onended = () => sample === source && state === "idle" && setStatus("");
       source.start(0, 0, clip.length);
     } catch (error) {
       if (!controller.signal.aborted) setStatus(`Could not play the sample: ${errorText(error)}`, true);
     }
   }, delay);
 }
-// Favourites survive a reset: they are a collection, not a setting to undo.
+// Favourites, bot voices and the "Don't read" lists survive a reset: they are collections, not settings to undo.
 ui.reset.addEventListener("click", () =>
-  setSettings({ ...defaults, rules: { ...defaultRules }, mode: settings.mode, picked: settings.picked, favourites: settings.favourites, tuning: {} }),
+  setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, botVoices: settings.botVoices, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords }),
 );
 $("tuning-reset").addEventListener("click", () => {
   setSettings({ ...NEUTRAL });
@@ -956,62 +1084,51 @@ function toggleFavourite(voice: string) {
   setSettings({ favourites: has ? settings.favourites.filter((v) => v !== voice) : [...settings.favourites, voice] });
 }
 
+const STAR = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z"/></svg>`;
+
 function renderFavourites() {
   const box = $("favourites");
-  const tiles = settings.favourites.map((short) => {
+  const rows = settings.favourites.map((short) => {
     const v = voiceList.find((x) => x.ShortName === short);
-    const tile = document.createElement("div");
-    tile.className = "fav";
-    tile.dataset.voice = short;
-    tile.classList.toggle("chosen", short === settings.voice);
+    const name = v ? nameOf(v) : short;
+    const row = document.createElement("div");
+    row.className = "fav";
+    row.dataset.voice = short;
     const pick = document.createElement("button");
     pick.type = "button";
     pick.className = "fav-pick";
     pick.setAttribute("aria-pressed", String(short === settings.voice));
-    pick.title = short === settings.voice ? "The voice in use" : "Use this voice";
-    const name = document.createElement("span");
-    name.className = "fav-name";
-    name.textContent = v ? nameOf(v) : short;
+    pick.title = short === settings.voice ? "The voice in use. Press to hear it" : "Use this voice";
+    const label = document.createElement("span");
+    label.className = "fav-name";
+    label.textContent = name;
     const sub = document.createElement("span");
     sub.className = "fav-sub";
-    const t = settings.tuning[short];
-    const custom = t ? ` · ${speed(t.rate)}${t.pitch || t.volume ? ", tuned" : ""}` : "";
-    sub.textContent = v ? `${localeName(v.Locale)} · ${v.Gender}${custom}` : "Not in the voice list";
-    pick.append(name, sub);
+    sub.textContent = v ? `${localeName(v.Locale)} · ${v.Gender}` : "Not in the voice list";
+    pick.append(label, sub);
     pick.addEventListener("click", () => {
-      if (short === settings.voice) return hear(0);
-      setSettings({ voice: short });
+      if (short !== settings.voice) setSettings({ voice: short });
       hear(0);
     });
-    const actions = document.createElement("div");
-    actions.className = "fav-actions";
-    const listen = document.createElement("button");
-    listen.type = "button";
-    listen.className = "link hear";
-    listen.textContent = "Hear it";
-    listen.setAttribute("aria-label", `Hear ${name.textContent}`);
-    listen.addEventListener("click", () => hear(0, short));
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "fav-remove";
-    remove.textContent = "★";
+    remove.className = "icon-button star";
+    remove.innerHTML = STAR;
+    remove.setAttribute("aria-pressed", "true");
     remove.title = "Remove from favourites";
-    remove.setAttribute("aria-label", `Remove ${name.textContent} from favourites`);
+    remove.setAttribute("aria-label", `Remove ${name} from favourites`);
     remove.addEventListener("click", () => toggleFavourite(short));
-    actions.append(listen, remove);
-    tile.append(pick, actions, dragHandle(tile, name.textContent ?? short));
-    return tile;
+    row.append(dragHandle(row, name), pick, remove);
+    return row;
   });
-  box.replaceChildren(...tiles);
-  box.hidden = !tiles.length;
-  $("fav-empty").hidden = tiles.length > 0;
-  $("fav-count").textContent = tiles.length ? `${tiles.length} of ${MAX_FAVOURITES}` : "";
+  box.replaceChildren(...rows);
+  box.hidden = !rows.length;
   renderVoiceSwitch();
   const starred = settings.favourites.includes(settings.voice);
   const star = $<HTMLButtonElement>("favourite");
-  star.textContent = starred ? "★ Favourite" : "☆ Favourite";
   star.setAttribute("aria-pressed", String(starred));
-  star.title = starred ? "Remove this voice from favourites" : "Keep this voice in favourites";
+  star.title = starred ? "Remove from favourites" : "Add to favourites";
+  star.setAttribute("aria-label", star.title);
 }
 
 $("favourite").addEventListener("click", () => toggleFavourite(settings.voice));
@@ -1078,6 +1195,9 @@ function dragHandle(tile: HTMLElement, label: string): HTMLElement {
 
 const MANAGE = "__manage__";
 
+/** The bot the voice switch was last drawn for; the voice it shows and changes is that bot's when it has its own. */
+var switchShows: string | undefined;
+
 /** Favourites in their order; the voice in use is added on top when it isn't one of them. */
 function renderVoiceSwitch() {
   const select = $<HTMLSelectElement>("voice-switch");
@@ -1085,23 +1205,30 @@ function renderVoiceSwitch() {
     const v = voiceList.find((x) => x.ShortName === short);
     return v ? nameOf(v) : short;
   };
-  const shorts = settings.favourites.includes(settings.voice) ? settings.favourites : [settings.voice, ...settings.favourites];
+  switchShows = playerBot();
+  const inUse = voiceFor(switchShows);
+  const own = switchShows !== undefined && switchShows in settings.botVoices;
+  select.parentElement!.title = own ? `Switch voice for ${botTitle(switchShows!)}` : "Switch voice";
+  const shorts = settings.favourites.includes(inUse) ? settings.favourites : [inUse, ...settings.favourites];
   const options = shorts.map((short) => new Option(label(short), short));
   options.push(new Option(settings.favourites.length ? "Manage favourites…" : "Add favourite voices…", MANAGE));
   select.replaceChildren(...options);
-  select.value = settings.voice;
+  select.value = inUse;
 }
 
 $<HTMLSelectElement>("voice-switch").addEventListener("change", (event) => {
   const select = event.target as HTMLSelectElement;
   if (select.value === MANAGE) {
-    select.value = settings.voice;
-    showView("settings");
+    select.value = voiceFor(switchShows);
+    $("open-settings").click();
+    ui.voice.focus();
     return;
   }
-  setSettings({ voice: select.value });
+  const bot = switchShows;
+  const voice = select.value;
+  setSettings(bot !== undefined && bot in settings.botVoices ? { botVoices: { ...settings.botVoices, [bot]: voice } } : { voice });
   // While a reply plays it carries on in the new voice; otherwise say hello in it.
-  hear(0);
+  hear(0, voice);
 });
 
 // ---------- voices ----------
@@ -1115,17 +1242,19 @@ const localeName = (locale: string) => {
   }
 };
 
+/** Windows' own voices, listed first. */
+const OFFLINE = "On this computer (offline)";
+
 function showVoices(voices: Voice[]) {
   voiceList = voices;
-  // The list shows the voices of the chosen source only.
-  const groups = Map.groupBy(voices.filter((v) => isWin(v.ShortName) === isWin(settings.voice)), (v) => localeName(v.Locale));
+  const groups = Map.groupBy(voices, (v) => (isWin(v.ShortName) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
   ui.voice.replaceChildren(
     ...[...groups]
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => Number(b === OFFLINE) - Number(a === OFFLINE) || a.localeCompare(b))
       .map(([language, list]) => {
         const group = document.createElement("optgroup");
         group.label = language;
-        for (const v of list) group.append(new Option(`${nameOf(v)} (${v.Gender})`, v.ShortName));
+        for (const v of list) group.append(new Option(`${nameOf(v)} (${isWin(v.ShortName) ? localeName(v.Locale) : v.Gender})`, v.ShortName));
         return group;
       }),
   );
@@ -1166,7 +1295,9 @@ async function loadVoices() {
 
 renderSettings();
 setState("idle");
-showView(load<View>("view", "replies"));
+// A panel closed while it played could not say it stopped.
+request("playing", {}).catch(() => {});
+showView("replies");
 loadVoices();
 listConversations().then(pulse);
 setInterval(pulse, PULSE_MS);
@@ -1177,7 +1308,7 @@ setInterval(() => {
     const card = cards.get(reply.id);
     if (card) card.querySelector("time")!.textContent = ago(reply.at);
   }
-  renderConversations();
+  renderGuess();
 }, 30_000);
 document.addEventListener("visibilitychange", () => !document.hidden && pulse());
 addEventListener("resize", () => requestAnimationFrame(measure));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { mock, test } from "node:test";
 import type { Reply } from "../src/replies.ts";
 
@@ -239,4 +239,400 @@ test("a failed lookup is tried again, and turning reading off during one stops i
     background.stop();
     mock.timers.reset();
   }
+});
+
+test("skipping stops only the reply being read, and the next one waiting is read", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 3_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["E", "1"], ["F", "1"]]);
+  const replies: Record<string, Reply[]> = { E: [], F: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ["E", "F"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    background.skip(); // nothing is being read: nothing happens
+    assert.equal(background.readingNow(), false);
+    for (const id of ["E", "F"]) (replies[id] = [reply(id, "1")]), revisions.set(id, "2");
+    await run(6);
+    assert.ok(spoken.some((text) => text.includes("Answer in E")));
+    assert.ok(!spoken.some((text) => text.includes("Answer in F")));
+    background.skip();
+    assert.equal(background.readingNow(), false);
+    await run(3);
+    assert.ok(spoken.some((text) => text.includes("Answer in F")));
+    assert.equal(background.isMuted(), false);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("the first answer of a new chat is read even when it came before the chat was seen", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 6_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["K"];
+  const replies: Record<string, Reply[]> = { K: [{ ...reply("K", "1"), at: 5_000_000 }] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(ids.map((id) => [id, "1"])),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async (id) => replies[id].at(-1)!.at,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(8);
+    assert.equal(spoken.length, 0);
+    // One new chat, already answered, and an older one that only now comes into the list.
+    replies.L = [{ ...reply("L", "1"), at: Date.now() }];
+    replies.M = [{ ...reply("M", "1"), at: 5_500_000 }];
+    ids.push("L", "M");
+    await run(12);
+    assert.deepEqual(["K", "L", "M"].filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["L"]);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("a word muted while a reply is being looked up keeps it silent", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 5_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["J", "1"]]);
+  let replies: Reply[] = [];
+  let looked = false;
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:J", epoch: "e", title: "J" }],
+    revisions: async () => new Map(revisions),
+    chatReplies: async () => replies,
+    lastAsked: async () => 1,
+    pulse: async () => {
+      looked = true;
+      background.panelPulse(false, { ...(prefs as object), mutedWords: ["answer"] } as never);
+      return { conversationId: null, fingerprint: "" };
+    },
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    replies = [reply("J", "1")];
+    revisions.set("J", "2");
+    await run(8);
+    assert.ok(looked);
+    assert.deepEqual(spoken, []);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("muted bots and words stay silent, and the others are still read", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 4_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["G", "H", "I"];
+  const revisions = new Map(ids.map((id) => [id, "1"]));
+  const replies: Record<string, Reply[]> = { G: [], H: [], I: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id, home: id === "G" ? join(homedir(), ".orca", "bots", "quiet-bot") : undefined })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, { ...(prefs as object), mutedBots: ["quiet-bot"], mutedWords: ["IN h"] } as never);
+  try {
+    await run(2);
+    for (const id of ids) (replies[id] = [reply(id, "1")]), revisions.set(id, "2");
+    await run(8);
+    assert.deepEqual(ids.filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["I"]);
+    // Read aloud again later, what was silent before does not come back.
+    background.skip();
+    background.panelPulse(false, prefs);
+    await run(8);
+    assert.deepEqual(ids.filter((id) => spoken.some((text) => text.includes(`Answer in ${id}`))), ["I"]);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("a bot's replies are read in its own voice, and nothing is said when only links are left", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 9_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["J", "K", "L"];
+  const homes: Record<string, string> = { J: join(homedir(), ".orca", "bots", "own"), K: join(homedir(), ".orca", "bots", "gone") };
+  const revisions = new Map(ids.map((id) => [id, "1"]));
+  const replies: Record<string, Reply[]> = { J: [], K: [], L: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id, home: homes[id] })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:J", fingerprint: "" }),
+    replies: async () => replies.J,
+    speak: () => new Promise(() => {}),
+    synth: (text, { voice }) => {
+      spoken.push(`${voice}: ${text}`);
+      return voice === "gone-voice" ? Promise.reject(new Error("no such voice")) : new Promise(() => {});
+    },
+    log: () => {},
+  });
+  background.panelPulse(false, { ...(prefs as object), rules: { links: "skip" }, botVoices: { own: "own-voice", gone: "gone-voice" } } as never);
+  const say = async (id: string, answer: string) => {
+    spoken.length = 0;
+    background.stopReading();
+    replies[id] = [{ ...reply(id, String(replies[id].length) + answer), answer, full: answer }];
+    revisions.set(id, `${revisions.get(id)}+`);
+    await run(8);
+    return spoken;
+  };
+  try {
+    await run(2);
+    assert.deepEqual(await say("J", "Hello there."), ["own-voice: Hello there."]);
+    // A voice the service no longer has: the usual one reads it instead.
+    assert.equal((await say("K", "Hello there.")).at(-1), "en-US-AvaNeural: From K. Hello there.");
+    assert.deepEqual(await say("L", "Hello there."), ["en-US-AvaNeural: From L. Hello there."]);
+    assert.deepEqual(await say("L", "PC: [localhost](http://localhost:1/a)"), []);
+    spoken.length = 0;
+    await background.readLatest();
+    assert.deepEqual(spoken, ["own-voice: Hello there."]);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+/** One chat whose reply, questions and voice service the test controls. */
+async function oneChat(id: string, now: number, work: (chat: {
+  run: (seconds: number) => Promise<void>;
+  answer: (id: string) => void;
+  ask: () => void;
+  voice: (next: "works" | "fails" | "plays garbage") => void;
+  spoken: string[];
+  state: () => { muted: boolean; ready: boolean; problem: string };
+}) => Promise<void>) {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now });
+  let revision = 1;
+  let asked = 1;
+  let replies: Reply[] = [];
+  let voice = "works";
+  const spoken: string[] = [];
+  let state = { muted: false, ready: false, problem: "" };
+  background.watchState((next) => (state = next));
+  background.start({
+    chats: async () => [{ id: `chat:${id}`, epoch: "e", title: id }],
+    revisions: async () => new Map([[id, String(revision)]]),
+    chatReplies: async () => replies,
+    lastAsked: async () => asked,
+    pulse: async () => ({ conversationId: `chat:${id}`, fingerprint: "" }),
+    replies: async () => replies,
+    speak: () => new Promise(() => {}),
+    synth: (text) => {
+      spoken.push(text);
+      if (voice === "fails") return Promise.reject(new Error("the voice service did not answer"));
+      return voice === "works" ? new Promise(() => {}) : Promise.resolve({ audio: new Uint8Array([1, 2, 3]), boundaries: [] });
+    },
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await work({
+      run: async (seconds) => {
+        for (let i = 0; i < seconds; i++) {
+          mock.timers.tick(1_000);
+          for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+        }
+      },
+      answer: (n) => ((replies = [...replies, reply(id, n)]), revision++),
+      ask: () => ((asked = Date.now()), revision++),
+      voice: (next) => void (voice = next),
+      spoken,
+      state: () => state,
+    });
+  } finally {
+    background.panelPlays(undefined);
+    background.stop();
+    mock.timers.reset();
+  }
+}
+
+test("a reply played by hand and stopped is not read again by itself", () =>
+  oneChat("M", 11_000_000, async ({ run, answer, spoken }) => {
+    await run(2);
+    answer("1");
+    await background.readLatest();
+    background.stopReading();
+    await run(9);
+    assert.equal(spoken.length, 1);
+    // The same for one played in the panel, which also keeps the worker quiet while it plays.
+    answer("2");
+    background.panelPlays("chat:M:2");
+    answer("3");
+    for (let i = 0; i < 4; i++) background.panelPulse(true, undefined), await run(2);
+    assert.equal(spoken.length, 1);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 2);
+  }));
+
+test("a reply the panel failed to play keeps its turn", () =>
+  oneChat("Q", 15_000_000, async ({ run, answer, spoken }) => {
+    await run(2);
+    answer("1");
+    background.panelPlays("chat:Q:1", true, false);
+    for (let i = 0; i < 3; i++) background.panelPulse(true, undefined), await run(2);
+    assert.equal(spoken.length, 0);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 1);
+    // The worker was already reading it when the panel took over and failed.
+    background.panelPlays("chat:Q:1", true, false);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 2);
+    // The panel closed without a word before it made a sound.
+    background.panelPlays("chat:Q:1", true, false);
+    await run(20);
+    assert.equal(spoken.length, 3);
+    // Back from being away, it still plays: no second voice, and nothing new is read meanwhile.
+    const loading = { id: "chat:Q:1", finished: true, sounded: false };
+    background.panelPulse(true, undefined, loading);
+    assert.equal(background.readingNow(), false);
+    // Its message that it stopped was missed; the next pulse says it.
+    background.panelPulse(true, undefined, {});
+    await run(9);
+    assert.equal(spoken.length, 4);
+    // This time the panel did play it.
+    background.panelPlays("chat:Q:1", true, false);
+    background.panelPlays("chat:Q:1", true, true);
+    background.panelPlays(undefined);
+    await run(9);
+    assert.equal(spoken.length, 4);
+  }));
+
+test("a reply is not read when the person asks again before its turn", () =>
+  oneChat("N", 12_000_000, async ({ run, answer, ask, spoken }) => {
+    await run(2);
+    answer("1");
+    await run(2);
+    ask();
+    await run(9);
+    assert.deepEqual(spoken, []);
+    answer("2");
+    await run(6);
+    assert.equal(spoken.length, 1);
+  }));
+
+test("a reply the voice service failed on is tried again, and the status says when it gave up", () =>
+  oneChat("O", 13_000_000, async ({ run, answer, voice, spoken, state }) => {
+    await run(2);
+    voice("fails");
+    answer("1");
+    await run(6);
+    const tries = spoken.length;
+    assert.equal(tries, 2);
+    voice("works");
+    await run(6);
+    assert.equal(spoken.length, tries + 1);
+    assert.equal(state().problem, "");
+    background.stopReading();
+    voice("fails");
+    answer("2");
+    await run(50);
+    assert.equal(spoken.length, tries + 1 + 6);
+    assert.match(state().problem, /did not answer/);
+  }));
+
+// A stand-in for ffplay that ends at once: with an error, or as it does without a sound device, silent and without one.
+for (const [name, exe, code, problem] of [
+  ["a player that stops with an error is reported", "where.exe", 1, /stopped with an error/],
+  ["a player that ends without a sound is reported", "doskey.exe", 0, /no sound came out/],
+] as const) test(name, { skip: !code && process.platform === "darwin" && "a Mac plays with afplay" }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), "speak-to-me-player-"));
+  if (process.platform === "win32") copyFileSync(join(process.env.SystemRoot!, "System32", exe), join(folder, "ffplay.exe"));
+  else writeFileSync(join(folder, "ffplay"), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${folder}${delimiter}${path}`;
+  try {
+    await oneChat(code ? "P" : "Silent", code ? 14_000_000 : 24_000_000, async ({ run, answer, voice, spoken, state }) => {
+      await run(2);
+      voice("plays garbage");
+      answer("1");
+      await run(5);
+      const ended = async () => {
+        for (let i = 0; i < 100 && background.readingNow(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      await ended();
+      // It ended before any sound, so it is tried twice more.
+      assert.doesNotMatch(state().problem, problem);
+      for (const seconds of [6, 21]) await run(seconds), await ended();
+      assert.equal(spoken.length, 3);
+      assert.match(state().problem, problem);
+    });
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
+test("before the panel was ever opened the status does not claim to read", async () => {
+  const fresh = (await import(`../src/background.ts?${"fresh"}`)) as typeof background;
+  process.env.TEMP = process.env.TMP = process.env.TMPDIR = mkdtempSync(join(tmpdir(), "speak-to-me-test-"));
+  const newcomer = (await import(`../src/background.ts?${"newcomer"}`)) as typeof background;
+  const states: boolean[] = [];
+  newcomer.watchState(({ ready }) => states.push(ready));
+  newcomer.panelPulse(true, prefs);
+  assert.deepEqual(states, [false, true]);
+  fresh.watchState(({ ready }) => assert.equal(ready, true)); // and it is remembered
 });

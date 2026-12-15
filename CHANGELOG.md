@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.0
+
+- Mute and unmute with Ctrl+M (was Ctrl+Alt+M).
+- New: press Ctrl twice to skip what is being read.
+- New: pick other shortcuts under the gear, from the keys Orca leaves free.
+- On a Mac, replies are read without installing FFmpeg, and the shortcut for the latest reply no longer clashes with Orca's own.
+- Tested on Linux (Ubuntu), where it plays through FFmpeg as on Windows.
+- New: give a bot its own voice.
+- New: name bots or words whose replies should not be read on their own, and words whose lines are left out.
+- Links, commit hashes, arrows and emoji are no longer spoken, and a line that only holds links or files is left out. Each can be turned back on under the gear, except arrows and emoji.
+- The first answer of a new chat is read even when it comes within seconds.
+- A reply you already played, or asked past, is not read again.
+- The background reading keeps quiet while you play a reply in the panel.
+- When the voice service fails, the reply is tried again. If it still cannot be read, the status bar says so.
+- When no sound can come out, for example without a sound device, the reply is no longer counted as read, and the status bar says why.
+- Before the panel has been opened once, the status bar says that reading is not set up yet.
+- The panel opens on your replies. Voice settings moved under the gear, with online and offline voices in one list.
+- The panel always follows the chat on screen. The tab for picking another chat is gone.
+- Speed, pitch and volume no longer change when you switch voices.
+- One setting decides whether notes are read along with answers.
+- The settings say whether the chosen voice sends text to Microsoft.
+- Removed the box for pasting text.
+
 ## 1.2.0
 
 - The agent's notes are read as it writes them, then the answer. Turn it off under the gear: "Read the agent's notes while it works".

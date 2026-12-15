@@ -7,198 +7,158 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header>
-      <nav class="tabs" role="tablist" aria-label="Which conversation">
-        <button role="tab" id="mode-current" aria-selected="true">Current chat</button>
-        <button role="tab" id="mode-other" aria-selected="false">Other chats</button>
-      </nav>
-      <button id="open-paste" class="icon-button" aria-pressed="false" title="Paste text to read" aria-label="Paste text to read">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1" /><path d="M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2" /></svg>
-      </button>
-      <button id="open-settings" class="icon-button" aria-pressed="false" title="Speak to Me settings" aria-label="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-      </button>
-    </header>
-
-    <!-- ---------- replies ---------- -->
     <section id="view-replies" class="view">
-      <label id="picker" class="select conversation" hidden>
-        <select id="conversation" aria-label="Pick a conversation"></select>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-      </label>
-      <p id="following" class="hint"></p>
-      <label class="toggle autoread"><span>Read new replies aloud</span><input id="autoRead" type="checkbox" role="switch" /></label>
-      <details class="group voicebar" open>
-        <summary><h2>Voice</h2></summary>
-        <div class="voicebody">
-        <label class="field">
-          <span class="field-head">Source</span>
-          <span class="select">
-            <select id="voice-source">
-              <option value="edge">Microsoft Edge voices (online, natural)</option>
-              <option value="windows">Windows built-in voices (offline)</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
-        <div class="field">
-          <div class="field-head"><span>Favourites</span><output id="fav-count"></output></div>
-          <div id="favourites" class="favourites"></div>
-          <p id="fav-empty" class="help">Press ☆ Favourite under a voice to keep it here, so you can switch in one tap. Up to 10.</p>
+      <header>
+        <label class="autoread"><span>Read new replies aloud</span><input id="autoRead" class="switch" type="checkbox" role="switch" /></label>
+        <button id="open-settings" class="icon-button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+        </button>
+      </header>
+      <p id="guess" class="help guess" hidden></p>
+      <div id="replies" class="replies"></div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <header>
+        <button id="close-settings" class="icon-button" title="Back to replies" aria-label="Back to replies">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <h1>Settings</h1>
+      </header>
+
+      <div class="group">
+        <h2>Voice</h2>
+        <div class="voice-pick">
+          <span class="select"><select id="voice" aria-label="Voice"><option>Loading voices…</option></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          <button id="hear" class="icon-button" type="button" title="Hear this voice" aria-label="Hear this voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" /></svg></button>
+          <button id="favourite" class="icon-button star" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z" /></svg></button>
         </div>
-        <div class="field">
-          <div class="field-head"><label for="voice">All voices</label><span class="actions"><button id="favourite" class="link star" type="button" aria-pressed="false">☆ Favourite</button><button id="hear" class="link hear" type="button">Hear it</button></span></div>
-          <span class="select">
-            <select id="voice"><option>Loading voices…</option></select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </div>
-        <div class="tuning-head">
-          <span id="tuning-for" class="tuning-title"></span>
-          <button id="tuning-reset" class="link" type="button">Reset this voice</button>
-        </div>
+        <p id="voice-note" class="help"></p>
+        <div id="favourites" class="favourites" role="group" aria-label="Favourite voices"></div>
         <div class="field">
           <div class="field-head"><label for="rate">Speed</label><output id="rate-out" for="rate"></output></div>
           <input id="rate" type="range" min="-50" max="100" step="5" />
           <div id="presets" class="chips" role="group" aria-label="Speed presets"></div>
         </div>
-        <div class="field">
-          <div class="field-head"><label for="pitch">Pitch</label><output id="pitch-out" for="pitch"></output></div>
-          <input id="pitch" type="range" min="-50" max="50" step="5" />
-        </div>
-        <div class="field">
-          <div class="field-head"><label for="volume">Volume</label><output id="volume-out" for="volume"></output></div>
-          <input id="volume" type="range" min="-50" max="50" step="5" />
-        </div>
+        <details>
+          <summary>Pitch and volume<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
+          <div class="more-body">
+            <div class="field">
+              <div class="field-head"><label for="pitch">Pitch</label><output id="pitch-out" for="pitch"></output></div>
+              <input id="pitch" type="range" min="-50" max="50" step="5" />
+            </div>
+            <div class="field">
+              <div class="field-head"><label for="volume">Volume</label><output id="volume-out" for="volume"></output></div>
+              <input id="volume" type="range" min="-50" max="50" step="5" />
+            </div>
+          </div>
+        </details>
+        <button id="tuning-reset" class="link" type="button">Reset speed, pitch and volume</button>
       </div>
-      </details>
-      <div id="replies" class="replies" aria-live="polite"></div>
-      <p id="empty" class="empty" hidden></p>
-    </section>
 
-    <!-- ---------- paste ---------- -->
-    <section id="view-paste" class="view" hidden>
-      <h2 class="view-title">Paste text</h2>
-      <p class="hint">For anything the Replies list can't see: paste text and it's read straight away.</p>
-      <textarea id="input" aria-label="Text to read" placeholder="Paste text here (Ctrl+V)" spellcheck="false"></textarea>
-      <div id="paste-reader" class="reader" hidden></div>
-      <div class="row">
-        <button id="edit" class="link" hidden>Edit text</button>
-        <button id="clear" class="link">Clear</button>
-        <button id="read-paste" class="button">Read it</button>
+      <div id="bot-voices-group" class="group" hidden>
+        <h2>Voices for bots</h2>
+        <div class="rows">
+          <div id="bot-voices" class="rows" role="group" aria-label="Bots with their own voice"></div>
+          <div class="row"><label for="bot-voice">Bots</label><span class="select"><select id="bot-voice"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></div>
+        </div>
+        <p class="help">Everything else is read in the voice above. Speed, pitch and volume are shared.</p>
       </div>
-    </section>
 
-    <!-- ---------- settings ---------- -->
-    <section id="view-settings" class="view settings-view" hidden>
-      <h2 class="view-title">Speak to Me settings</h2>
       <div class="group">
-        <h2>What gets read</h2>
-        <label class="field">
-          <span class="field-head">Each reply</span>
-          <span class="select">
-            <select id="include">
-              <option value="answer">The answer only</option>
-              <option value="full">Everything, including progress notes</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-          <span class="help">Agents write short notes while they work ("Let me check the config…"). The answer is what comes after the last one.</span>
-        </label>
-        <label class="field">
-          <span class="field-head">Code</span>
-          <span class="select">
-            <select id="rule-code">
-              <option value="mention">Say "see the code snippet in the chat"</option>
+        <h2>Reading</h2>
+        <div class="rows">
+          <label class="row"><span>Read</span>
+            <span class="select"><select id="notes">
+              <option value="answer">Answers only</option>
+              <option value="notes">Notes too</option>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          <label class="row"><span>Highlight each word</span><input id="wordHighlight" class="switch" type="checkbox" role="switch" /></label>
+        </div>
+        <details>
+          <summary>Code, links and tables<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
+          <div class="rows more-body">
+          <label class="row"><span>Code</span>
+            <span class="select"><select id="rule-code">
+              <option value="mention">Mention it</option>
               <option value="read">Read it out</option>
-              <option value="skip">Skip it silently</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
-        <label class="toggle"><span>Still read one-line commands (like <em>npm test</em>)</span><input id="rule-shortCode" type="checkbox" role="switch" /></label>
-        <label class="field">
-          <span class="field-head">Links</span>
-          <span class="select">
-            <select id="rule-links">
-              <option value="domain">Say the website only (github.com)</option>
-              <option value="read">Read the full address</option>
+              <option value="skip">Skip it</option>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          <label class="row"><span>One-line commands</span><input id="rule-shortCode" class="switch" type="checkbox" role="switch" /></label>
+          <label class="row"><span>Links</span>
+            <span class="select"><select id="rule-links">
               <option value="skip">Skip them</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
-        <label class="field">
-          <span class="field-head">File paths</span>
-          <span class="select">
-            <select id="rule-paths">
-              <option value="name">Say the file name only</option>
-              <option value="read">Read the full path</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
-        <label class="field">
-          <span class="field-head">Commit hashes and IDs</span>
-          <span class="select">
-            <select id="rule-ids">
+              <option value="domain">Website</option>
+              <option value="read">Full address</option>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          <label class="row"><span>File paths</span>
+            <span class="select"><select id="rule-paths">
+              <option value="name">File name</option>
+              <option value="read">Full path</option>
+              <option value="skip">Skip them</option>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          <label class="row"><span>Commit hashes, IDs</span>
+            <span class="select"><select id="rule-ids">
+              <option value="skip">Skip them</option>
               <option value="mention">Say "an ID"</option>
               <option value="read">Read them out</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
-        <label class="field">
-          <span class="field-head">Tables</span>
-          <span class="select">
-            <select id="rule-tables">
-              <option value="read">Read them row by row</option>
-              <option value="mention">Say "there's a table here"</option>
-            </select>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-          </span>
-        </label>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          <label class="row"><span>Tables</span>
+            <span class="select"><select id="rule-tables">
+              <option value="read">Row by row</option>
+              <option value="mention">Mention it</option>
+            </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+          </label>
+          </div>
+        </details>
       </div>
 
-      <div class="group toggles">
-        <h2>Behaviour</h2>
-        <label class="toggle"><span>Read the agent's notes while it works, then the answer</span><input id="notes" type="checkbox" role="switch" /></label>
-        <label class="toggle"><span>Start reading pasted text straight away</span><input id="pasteRead" type="checkbox" role="switch" /></label>
-        <label class="toggle"><span>Highlight each word as it's spoken</span><input id="wordHighlight" type="checkbox" role="switch" /></label>
+      <div class="group">
+        <h2>Don't read</h2>
+        <div class="rows">
+          <div class="row"><label for="mute-bot">Bots</label><span class="select"><select id="mute-bot"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></div>
+          <div id="muted-bots" class="tags" role="group" aria-label="Bots not read aloud"></div>
+          <div class="row"><label for="mute-word">Replies with</label><input id="mute-word" type="text" name="word" autocomplete="off" spellcheck="false" placeholder="Add words…" /></div>
+          <div id="muted-words" class="tags" role="group" aria-label="Words whose replies are not read aloud"></div>
+          <div class="row"><label for="skip-line">Lines with</label><input id="skip-line" type="text" name="line" autocomplete="off" spellcheck="false" placeholder="Add words…" /></div>
+          <div id="skipped-lines" class="tags" role="group" aria-label="Words whose lines are left out"></div>
+        </div>
+        <p class="help">Replies from these bots, or with these words, stay silent unless you play them. With "Lines with", only that line is left out.</p>
+      </div>
+
+      <div class="group">
+        <h2>Shortcuts</h2>
+        <div class="rows">
+          <label class="row"><span>Reading on or off</span><span class="select"><select data-shortcut="toggleAutoRead"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
+          <label class="row"><span>Skip to the next</span><span class="select"><select data-shortcut="skip"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
+          <label class="row"><span>Latest reply, or stop</span><span class="select"><select data-shortcut="latest"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
+        </div>
+        <p id="shortcut-note" class="help">A new key works after you restart Orca. To use it right away, open Orca's Settings → Shortcuts and choose "Reload from disk" in the menu beside "Edit file in Orca".</p>
       </div>
 
       <button id="reset" class="link reset">Reset everything to defaults</button>
-      <p class="about">
-        Voices: Microsoft Edge's online speech service (the text you play is sent to Microsoft).
-        Shortcut <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> reads the latest reply, or stops.
-        <span id="engine"></span>
-      </p>
     </section>
 
-    <!-- ---------- transport, always at the bottom ---------- -->
     <footer class="player" aria-label="Playback">
       <div class="progress" aria-hidden="true"><div id="progress"></div></div>
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
       <div class="transport">
-        <button id="prev" class="round" title="Previous sentence (←)" aria-label="Previous sentence" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg>
-        </button>
         <button id="toggle" class="round primary" title="Play (Space)" aria-label="Play">
           <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
           <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
         </button>
-        <button id="next" class="round" title="Next sentence (→)" aria-label="Next sentence" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5v14l11-7z" /></svg>
-        </button>
-        <button id="stop" class="round" title="Stop (Esc)" aria-label="Stop" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z" /></svg>
-        </button>
-      </div>
-      <div class="player-row">
-        <label class="select voice-switch" title="Switch voice">
-          <select id="voice-switch" aria-label="Voice"></select>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-        </label>
-        <span id="status" class="status" role="status" aria-live="polite">Ready</span>
+        <div id="while-playing" class="while-playing" hidden>
+          <button id="prev" class="round" title="Previous sentence (←)" aria-label="Previous sentence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
+          <button id="next" class="round" title="Next sentence (→)" aria-label="Next sentence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5v14l11-7z" /></svg></button>
+          <button id="stop" class="round" title="Stop (Esc)" aria-label="Stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z" /></svg></button>
+        </div>
+        <label class="select voice-switch" title="Switch voice"><select id="voice-switch" aria-label="Voice"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></label>
       </div>
     </footer>
 

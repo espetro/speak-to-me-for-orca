@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { botFolder } from "./bots.ts";
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
@@ -23,7 +24,13 @@ export type Prefs = {
   /** Read the agent's notes as it writes them, before the answer. On unless turned off. */
   notes?: boolean;
   rules: SpeechRules;
+  /** Folder names of bots that are not read aloud. */
+  mutedBots?: string[];
+  /** What is written with one of these in it is not read aloud, whatever the case. */
+  mutedWords?: string[];
   voice: string;
+  /** Bot folder name -> the voice its replies are read in instead of `voice`. */
+  botVoices?: Record<string, string>;
   rate: string;
   pitch: string;
   volume: string;
@@ -55,6 +62,8 @@ const AHEAD = 3;
 const TAIL = 0.2;
 const HNS = 1e7;
 const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
+/** A Mac plays files with its own afplay, so nothing needs installing there. */
+const MAC = process.platform === "darwin";
 const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
 
 let deps: Deps | undefined;
@@ -68,6 +77,11 @@ let prefs: Prefs | undefined = (() => {
 const MUTE_FILE = join(tmpdir(), "speak-to-me-muted.json");
 let muted = existsSync(MUTE_FILE);
 let panelSeen = 0;
+/** When the panel last pulsed, visible or not, and whether it is playing a reply itself. */
+let panelPulsed = 0;
+let panelSounding = false;
+/** Why the last reply was not read, until one is. */
+let problem = "";
 let ticking = false;
 const settled = new Set<string>();
 let reading: AbortController | undefined;
@@ -75,10 +89,18 @@ let player: ChildProcess | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Called on every panel pulse. */
-export function panelPulse(visible: boolean, next: Prefs | undefined) {
+/** What the panel is playing; undefined for nothing. */
+export type Playing = { id?: string; finished?: boolean; sounded?: boolean };
+
+export function panelPulse(visible: boolean, next: Prefs | undefined, playing?: Playing) {
+  panelPulsed = Date.now();
   if (visible) panelSeen = Date.now();
+  // The same as its own message said, in case that one was missed or the panel was given up on.
+  if (playing) panelPlays(playing.id, playing.finished, playing.sounded);
   if (next && JSON.stringify(next) !== JSON.stringify(prefs)) {
+    const first = !prefs;
     prefs = next;
+    if (first) showState();
     try {
       writeFileSync(PREFS_FILE, JSON.stringify(prefs));
     } catch {
@@ -90,11 +112,42 @@ export function panelPulse(visible: boolean, next: Prefs | undefined) {
 export const readingNow = () => reading !== undefined;
 export const isMuted = () => muted;
 
-let onMuted: ((muted: boolean) => void) | undefined;
-/** The worker shows on/off in Orca's status bar. */
-export function watchMuted(show: (muted: boolean) => void) {
-  onMuted = show;
-  show(muted);
+/**
+ * The panel started or stopped playing a reply: two voices at once help nobody. `sounded` is false while its
+ * speech is still being made: if that fails, nothing was heard and the reply keeps its turn here.
+ */
+export function panelPlays(id: string | undefined, finished = true, sounded = true) {
+  panelSounding = id !== undefined;
+  // The panel ended without a sound: what it interrupted here is read after all.
+  if (id === undefined) return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
+  if (reading && readingItem?.reply.id === id) interrupted = readingItem;
+  else if (interrupted?.reply.id !== id) interrupted = undefined;
+  stopReading();
+  if (sounded) interrupted = undefined;
+  if (finished && sounded) heard(id); // one still being written is read when it is done
+}
+/** A panel closed while it played says nothing more; its missing pulses do. */
+export const panelPlaying = () => panelSounding && Date.now() - panelPulsed < PANEL_AWAY_MS;
+
+/** The person played this reply, so it is not read again by itself. */
+function heard(id: string) {
+  settled.add(id);
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === id) queue.splice(i, 1);
+}
+
+/** `ready` is false until the panel has been opened once: it holds the voice and the other settings. */
+export type State = { muted: boolean; ready: boolean; problem: string };
+let onState: ((state: State) => void) | undefined;
+const showState = () => onState?.({ muted, ready: prefs !== undefined, problem });
+/** The worker shows this in Orca's status bar. */
+export function watchState(show: (state: State) => void) {
+  onState = show;
+  showState();
+}
+function setProblem(next: string) {
+  if (next === problem) return;
+  problem = next;
+  showState();
 }
 
 /** Turns reading new replies aloud off or on (the shortcut and status bar); says which, briefly. */
@@ -112,7 +165,7 @@ export async function setMuted(next: boolean, announce = false) {
     // only matters after a restart
   }
   stopReading();
-  onMuted?.(muted);
+  showState();
   deps?.log(`Speak to Me: auto-read ${muted ? "off" : "on"}`);
   if (announce) await say(muted ? "Speak to Me off." : "Speak to Me on.");
 }
@@ -141,10 +194,18 @@ export function stopReading() {
   player = undefined;
 }
 
+/** Stops only what is being read now; whatever waits in the queue is read next. Does nothing in silence. */
+export function skip() {
+  if (!reading) return;
+  deps?.log("Speak to Me: skipped");
+  stopReading();
+}
+
 export const panelAway = () => Date.now() - panelSeen > PANEL_AWAY_MS;
 
 export function start(d: Deps) {
   deps = d;
+  startedAt = chatsAt = 0;
   d.log(`Speak to Me: started, settings ${prefs ? "loaded" : "not yet known"}`);
   timer ??= setInterval(() => void tick(), TICK_MS);
 }
@@ -158,7 +219,7 @@ export function stop() {
 const isReady = (r: Reply) => r.ready ?? r.done;
 
 type Chat = { id: string; epoch: string; title: string; home?: string };
-/** Chat id -> its revision when last read; chats not seen yet only count what they have as heard. */
+/** Chat id -> its revision when last read. */
 const seen = new Map<string, string>();
 /** Chats whose newest reply is not ready yet: looked at every tick until it is. */
 const pending = new Set<string>();
@@ -166,12 +227,30 @@ const pending = new Set<string>();
 const unreadable = new Set<string>();
 let chats: Chat[] = [];
 let chatsAt = 0;
+/** When the first check ran; what was asked before it counts as heard in a chat seen for the first time. */
+let startedAt = 0;
 const CHATS_MS = 5_000;
 /** Replies waiting to be read, oldest first; one per chat (a newer one replaces it). */
-const queue: { reply: Reply; chat: Chat; at: number; note?: string; asked?: number }[] = [];
+type Queued = {
+  reply: Reply;
+  chat: Chat;
+  at: number;
+  /** When it was finished: a message the person writes after this makes it old news. */
+  since: number;
+  note?: string;
+  asked?: number;
+  /** How often the voice service failed on it. */
+  failed?: number;
+};
+const queue: Queued[] = [];
+/** The queued reply being read, and the one a play in the panel took over before the panel made a sound. */
+let readingItem: Queued | undefined;
+let interrupted: Queued | undefined;
 /** Chat id -> when to look again, after a lookup for its waiting reply failed; meanwhile other chats are read. */
 const retryAt = new Map<string, number>();
 const RETRY_MS = 3_000;
+/** Waits before a reply the voice service could not make is tried again; after the last one the status bar says so. */
+const VOICE_RETRY_MS = [5_000, 20_000];
 /** Reply id -> how many of its notes were queued, so each note is read once. */
 const notesQueued = new Map<string, number>();
 /** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
@@ -201,9 +280,22 @@ function botName(chat: Chat): string {
   return botNames.get(home) || chat.title;
 }
 
+/** Muted in the settings: the bot, or a word in what would be read. */
+function unwanted({ chat, reply, note }: Queued): boolean {
+  const folder = botFolder(chat.home);
+  if (folder && prefs?.mutedBots?.includes(folder)) return true;
+  const text = (note ?? (prefs?.include === "full" ? reply.full : reply.answer)).toLowerCase();
+  return (prefs?.mutedWords ?? []).some((word) => word && text.includes(word.toLowerCase()));
+}
+
+const voiceOf = (chat: Chat | undefined) => prefs?.botVoices?.[botFolder(chat?.home) ?? ""];
+
 async function tick() {
   if (ticking || !deps || !prefs) return;
   ticking = true;
+  startedAt ||= Date.now();
+  // The panel went away without a word: what it took over and never played is read here.
+  if (panelSounding && !panelPlaying()) panelPlays(undefined);
   let trying: string | undefined;
   try {
     if (Date.now() - chatsAt > CHATS_MS) {
@@ -243,26 +335,29 @@ async function tick() {
       if (newest && !isReady(newest) && !newest.idle) pending.add(chat.id);
       else pending.delete(chat.id);
       for (const r of list) {
+        // A chat made since then can have its first answer before it is first seen here: that one is new.
+        const old = first && r.at <= startedAt;
         // Notes the agent finished while still working are read straight away, in order.
         const had = notesQueued.get(r.id) ?? 0;
         const notes = r.notes ?? [];
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
-          if (!first && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
-            for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, note });
+          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
+            for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, since: Date.now(), note });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
         // Only replies to the person: a bot answering another agent's mail is not read out.
-        if (first || r.fromAgent) continue;
+        if (old || r.fromAgent) continue;
         const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note);
         if (at >= 0) queue.splice(at, 1);
-        queue.push({ reply: r, chat, at: Date.now() });
+        queue.push({ reply: r, chat, at: Date.now(), since: Date.now() });
       }
     }
-    if (reading || !queue.length) return;
+    if (reading || panelPlaying() || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
+    for (let i = queue.length - 1; i >= 0; i--) if (unwanted(queue[i])) queue.splice(i, 1);
     const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
     if (!next || (!next.note && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;
@@ -276,6 +371,7 @@ async function tick() {
     const sid = chat.id.slice("chat:".length);
     // Taken before the first lookup and kept for a retry: a message written since then is newer, and stops this reading.
     const asked = (next.asked ??= await deps.lastAsked(sid));
+    if (asked > next.since) return void remove(); // asked again while it waited
     let reply = queued;
     if (!note) {
       const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
@@ -293,16 +389,17 @@ async function tick() {
     const wroteAgain = (await deps.lastAsked(sid)) > asked;
     // Turned off, or something else started playing, during the lookups.
     if (muted) return void (queue.length = 0);
-    if (reading || !queue.includes(next)) return;
+    if (reading || panelPlaying() || !queue.includes(next)) return;
     remove();
-    if (wroteAgain) return;
+    // Asked again: the bot or a word may have been muted during the lookups.
+    if (wroteAgain || unwanted({ ...next, reply })) return;
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
-    introduced.add(reply.id);
     deps.log(`Speak to Me: reading ${note ? "a note from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
     const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
-    void read(reply, from, only, { sid, rev: revs.get(sid), asked });
+    void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), again: () => readAgain(next) });
+    readingItem = next;
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
     chatsAt = 0; // the session may have been started over meanwhile
@@ -310,6 +407,18 @@ async function tick() {
   } finally {
     ticking = false;
   }
+}
+
+/** The voice service failed before a word was heard: the reply waits and is tried again. False when it was tried enough. */
+function readAgain(item: Queued): boolean {
+  const wait = VOICE_RETRY_MS[item.failed ?? 0];
+  if (wait === undefined) return false;
+  // A newer reply of that chat is already waiting; the old one is not worth a second try.
+  if (!item.note && queue.some((q) => q.chat.id === item.chat.id && !q.note)) return true;
+  item.failed = (item.failed ?? 0) + 1;
+  retryAt.set(item.chat.id, Date.now() + wait);
+  queue.unshift(item);
+  return true;
 }
 
 /** Reads the newest reply now (the shortcut, when no panel is on screen). */
@@ -326,7 +435,9 @@ export async function readLatest() {
     const { reply, note } = queue[i];
     if (reply.id === latest.id && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
   }
-  void read(latest);
+  if (isReady(latest)) settled.add(latest.id); // finished but not queued yet: it would be read a second time
+  readingItem = undefined;
+  void read(latest, { voice: voiceOf(chats.find((c) => c.id === conversationId)) });
 }
 
 function pieces(text: string): string[] {
@@ -342,17 +453,36 @@ function pieces(text: string): string[] {
   return out;
 }
 
-async function read(reply: Reply, from = "", only?: string, source?: ReadingFrom) {
+type ReadOptions = { from?: string; only?: string; source?: ReadingFrom; voice?: string; again?: () => boolean };
+
+async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!deps || !prefs) return;
+  const { from = "", only, source } = options;
+  const body = speakable(only ?? (prefs.include === "full" ? reply.full : reply.answer), prefs.rules);
+  // Only links, or only lines that are left out: "From Iris." alone would say nothing.
+  if (!/[\p{L}\p{N}]/u.test(body)) return;
+  const introducedNow = !introduced.has(reply.id);
+  introduced.add(reply.id);
+  /** Nothing was heard: try later if there are tries left, else say so in the status bar. */
+  const unread = (error: Error) => {
+    if (introducedNow) introduced.delete(reply.id);
+    if (error instanceof PlayerError && error.missing) return setProblem(error.message); // trying again would not install it
+    if (!options.again?.()) setProblem(error.message);
+  };
   stopReading();
   readingFrom = source;
   const controller = new AbortController();
   reading = controller;
   const { signal } = controller;
-  const { voice, rate, pitch, volume } = prefs;
-  const text = from + speakable(only ?? (prefs.include === "full" ? reply.full : reply.answer), prefs.rules);
-  const parts = pieces(text);
-  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller);
+  const { rate, pitch, volume } = prefs;
+  const voice = options.voice ?? prefs.voice;
+  const parts = pieces(from + body);
+  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller, (error) => {
+    // Only to another voice on this computer: an online one would send the text out.
+    if (voice === prefs?.voice || !isWindowsVoice(prefs?.voice ?? "")) return unread(error);
+    if (introducedNow) introduced.delete(reply.id);
+    void read(reply, { ...options, voice: undefined });
+  });
   const prosody = { voice, rate, pitch, volume };
   const make = async (t: string) => {
     try {
@@ -369,24 +499,56 @@ async function read(reply: Reply, from = "", only?: string, source?: ReadingFrom
       made[k].catch(() => {});
     }
   };
-  let stream: ReturnType<typeof openStream> | undefined;
+  let stream: { write(b: Buffer): void; end(): Promise<void> } | undefined;
   try {
     for (let i = 0; i < parts.length; i++) {
       ensure(i + AHEAD - 1);
       const clip = await made[i];
       if (signal.aborted) return;
-      stream ??= openStream(signal);
+      stream ??= MAC ? openFiles(signal) : openStream(signal);
       // One player for the whole reply: pieces stream into it, so no player starts between them.
       stream.write(trimmed(clip));
     }
     await stream?.end();
+    if (!signal.aborted) setProblem("");
   } catch (error) {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
+    // The bot's own voice may be gone from the service; nothing was heard yet, so the usual one reads it.
+    if (!signal.aborted && !stream && voice !== prefs.voice) {
+      if (introducedNow) introduced.delete(reply.id);
+      return read(reply, { ...options, voice: undefined });
+    }
+    if (!signal.aborted) stream && !(error instanceof PlayerError && !error.heard) ? setProblem((error as Error).message) : unread(error as Error);
     // Let the player finish what it already has and close; left open, it would wait for more forever.
     await stream?.end().catch(() => {});
   } finally {
     if (reading === controller) reading = undefined;
   }
+}
+
+/** afplay says nothing about its progress; ending sooner than this after it started, it had not begun to sound. */
+const SILENT_MS = 400;
+/** Whether a player has begun to sound. ffplay prints its clock: "nan" until then, then the seconds played. */
+function soundOf(child: ChildProcess): () => boolean {
+  const since = performance.now();
+  let sounded = false;
+  child.stderr?.on("data", (chunk) => (sounded ||= /(?:^|[\r\n])\s*\d+\.\d+ /.test(String(chunk))));
+  return () => (child.stderr ? sounded : performance.now() - since > SILENT_MS);
+}
+/** `heard`: some of it may have been heard, so it is not said again by itself. */
+class PlayerError extends Error {
+  heard: boolean;
+  missing: boolean;
+  constructor(message: string, heard: boolean, missing = false) {
+    super(message);
+    this.heard = heard;
+    this.missing = missing;
+  }
+}
+/** Why a player that ended by itself failed, if it did. Without a sound device ffplay ends as if all went well, its clock never started. */
+function failure(child: ChildProcess, code: number | null, sounded: boolean, heardBefore = false): PlayerError | undefined {
+  if (code) return new PlayerError(`the player stopped with an error (${code})`, heardBefore || sounded);
+  if (child.stderr && !sounded) return new PlayerError("no sound came out, check the sound device", heardBefore);
 }
 
 /** Edge sends constant-bitrate MP3 (24 kHz, 48 kbit/s) ending in about a second of silence; cut it at whole frames. */
@@ -401,8 +563,27 @@ function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; durati
   return audio.subarray(0, Math.min(audio.length, frames * FRAME_BYTES));
 }
 
+/** For afplay, which reads no stream: what came in during one file plays together as the next. */
+function openFiles(signal: AbortSignal) {
+  const waiting: Buffer[] = [];
+  let heardSome = false;
+  let played = Promise.resolve();
+  return {
+    write(b: Buffer) {
+      waiting.push(b);
+      played = played.then(async () => {
+        if (signal.aborted || !waiting.length) return;
+        await play(Buffer.concat(waiting.splice(0)), undefined, signal, "mp3", heardSome);
+        heardSome = true;
+      });
+      played.catch(() => {}); // reported by end()
+    },
+    end: () => played,
+  };
+}
+
 function openStream(signal: AbortSignal) {
-  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
+  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
   const pending: Buffer[] = [];
   let exe = 0;
   let ended = false;
@@ -412,14 +593,20 @@ function openStream(signal: AbortSignal) {
   const done = new Promise<void>((resolve, reject) => ((finished = resolve), (failed = reject)));
   done.catch(() => {}); // reported by end()
   const start = () => {
-    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     p = player = child;
+    const sounded = soundOf(child);
     child.stdin?.on("error", () => {});
-    child.on("exit", () => finished());
+    // "close", not "exit": by then everything it printed has been read.
+    child.on("close", (code) => {
+      if (child.pid === undefined) return; // it never started: see "error"
+      const error = signal.aborted ? undefined : failure(child, code, sounded());
+      error ? failed(error) : finished();
+    });
     child.on("error", () => {
       if (child.pid !== undefined) return; // it did start
       if (signal.aborted) return finished();
-      if (++exe >= FFPLAY.length) return failed(new Error("ffplay was not found"));
+      if (++exe >= FFPLAY.length) return failed(new PlayerError("ffplay was not found", false, true));
       // "ffplay" not on PATH: try the full path once, with what was written so far.
       start();
       for (const b of pending) p.stdin?.write(b);
@@ -446,42 +633,53 @@ function openStream(signal: AbortSignal) {
 }
 
 /** Windows voices are made locally and fast: the first piece alone so speech starts at once, then the rest. */
-async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController) {
+async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController, unread: (error: Error) => void) {
   const { signal } = controller;
+  let heardSome = false;
   try {
     const halves = [parts.slice(0, 1), parts.slice(1)].filter((h) => h.length).map((h) => windowsSynthesize(h.join(" "), prosody));
     for (const half of halves) half.catch(() => {});
     for (const half of halves) {
       const wav = await half;
       if (signal.aborted) return;
-      await play(wav, undefined, signal, "wav");
+      await play(wav, undefined, signal, "wav", heardSome);
       if (signal.aborted) return;
+      heardSome = true;
     }
+    setProblem("");
   } catch (error) {
-    if (!signal.aborted) deps?.log(`Speak to Me: Windows voice failed: ${(error as Error).message}`);
+    if (signal.aborted) return;
+    deps?.log(`Speak to Me: Windows voice failed: ${(error as Error).message}`);
+    if (heardSome || (error instanceof PlayerError && error.heard)) setProblem((error as Error).message);
+    else unread(error as Error);
   } finally {
     if (reading === controller) reading = undefined;
   }
 }
 
-async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3") {
+async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3", heardBefore = false) {
   const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
-  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
+  const args = [...(MAC ? [] : ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats"]), ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
   try {
     await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
-    for (const exe of FFPLAY) {
+    for (const exe of MAC ? ["/usr/bin/afplay"] : FFPLAY) {
       if (signal.aborted) return; // stopped while the file was written
-      const ok = await new Promise<boolean>((resolve) => {
-        const p = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
+      const ok = await new Promise<boolean>((resolve, reject) => {
+        const p = spawn(exe, args, { windowsHide: true, stdio: ["ignore", "ignore", MAC ? "ignore" : "pipe"] });
         player = p;
+        const sounded = soundOf(p);
         const onAbort = () => p.kill();
         signal.addEventListener("abort", onAbort, { once: true });
         p.on("error", () => resolve(false));
-        p.on("exit", () => (signal.removeEventListener("abort", onAbort), resolve(true)));
+        p.on("close", (code) => {
+          signal.removeEventListener("abort", onAbort);
+          const error = signal.aborted ? undefined : failure(p, code, sounded(), heardBefore);
+          error ? reject(error) : resolve(true);
+        });
       });
       if (ok) return;
     }
-    throw new Error("ffplay was not found");
+    throw new PlayerError(`${MAC ? "afplay" : "ffplay"} was not found`, heardBefore, true);
   } finally {
     player = undefined;
     unlink(file).catch(() => {});

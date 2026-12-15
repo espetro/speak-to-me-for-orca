@@ -113,3 +113,7 @@ test("a lone surrogate before a long word does not stop the splitter", () => {
   const emoji = "a".repeat(299) + "\u{1F600}" + "b".repeat(50);
   assert.ok(splitSentences(emoji).every((s) => s.text.isWellFormed()));
 });
+
+test("stripMarkdown leaves no stray commas or gaps around a table", () => {
+  assert.equal(stripMarkdown("Keys:\n\n| Key | Does |\n|---|---|\n| M | mutes |\n"), "Keys:\n\nKey, Does\nM, mutes");
+});

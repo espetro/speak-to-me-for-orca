@@ -17,6 +17,8 @@ import type { Conversation, Reply } from "./replies.ts";
 import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
 import * as bg from "./background.ts";
+import { botFolder, bots } from "./bots.ts";
+import { setShortcut, shortcuts } from "./shortcuts.ts";
 import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
 
 // ---------- speech ----------
@@ -181,7 +183,7 @@ export async function pulse(input: unknown) {
   if (!id) return { conversationId: null, fingerprint: "", how };
   const c = await find(id).catch(() => undefined);
   if (!c) return { conversationId: null, fingerprint: "", how };
-  return { conversationId: c.id, fingerprint: await fingerprint(c), how };
+  return { conversationId: c.id, fingerprint: await fingerprint(c), how, bot: botFolder((c as { home?: string }).home) ?? null };
 }
 
 /**
@@ -214,9 +216,19 @@ const activate: Activate = (orca) => {
   });
   orca.panels.handle("replies", (input) => replies(input));
   orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
+  orca.panels.handle("playing", (input) => {
+    const { id, finished, sounded } = (input ?? {}) as bg.Playing;
+    bg.panelPlays(id, finished, sounded);
+  });
+  orca.panels.handle("bots", () => bots());
+  orca.panels.handle("shortcuts", () => shortcuts());
+  orca.panels.handle("setShortcut", (input) => {
+    const { command = "", key = "" } = (input ?? {}) as { command?: string; key?: string };
+    return setShortcut(command, key);
+  });
   orca.panels.handle("pulse", async (input) => {
-    const { visible = true, prefs } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs };
-    bg.panelPulse(visible, prefs);
+    const { visible = true, prefs, playing } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; playing?: bg.Playing };
+    bg.panelPulse(visible, prefs, playing);
     return { ...(await pulse(input)), muted: bg.isMuted() };
   });
   bg.start({
@@ -234,22 +246,34 @@ const activate: Activate = (orca) => {
   orca.commands.register("speakToMe.latest", () => {
     // The worker reads aloud, so the shortcut works with the sidebar closed.
     if (bg.readingNow()) return bg.stopReading();
+    if (bg.panelPlaying()) return orca.panels.post("skip");
     void bg.readLatest();
+  });
+  orca.commands.register("speakToMe.skip", () => {
+    bg.skip();
+    orca.panels.post("skip"); // a reply played from the panel stops there
   });
   orca.commands.register("speakToMe.toggleAutoRead", () => void bg.toggleMuted());
   // The status bar item shows on/off; having one also keeps this worker running, so replies are read
   // after a restart and Orca does not stop it when idle.
-  bg.watchMuted((muted) =>
+  bg.watchState(({ muted, ready, problem }) => {
+    const on = ready && !muted;
     void orca.host
       .call("statusBar.update", {
         id: "autoread",
-        text: muted ? "Speak to Me off" : "Speak to Me",
-        icon: muted ? "pause" : "play",
-        tone: muted ? "neutral" : "accent",
-        tooltip: muted ? "Not reading replies aloud. Click to turn on (Ctrl+Alt+M)." : "Reading new replies aloud. Click to turn off (Ctrl+Alt+M).",
+        text: muted ? "Speak to Me off" : !ready ? "Speak to Me: not set up" : problem ? "Speak to Me: not read" : "Speak to Me",
+        icon: on ? "play" : "pause",
+        tone: on && !problem ? "accent" : "neutral",
+        tooltip: muted
+          ? "Not reading replies aloud. Click to turn on."
+          : !ready
+            ? "Open the Speak to Me panel once to start reading replies aloud."
+            : problem
+              ? `The last reply was not read: ${problem}. Press the shortcut for the latest reply to try again.`
+              : "Reading new replies aloud. Click to turn off.",
       })
-      .catch(() => {}),
-  );
+      .catch(() => {});
+  });
 };
 
 export default activate;
