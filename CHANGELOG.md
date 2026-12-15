@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Install from the repository: `orca plugin install impinethanku/speak-to-me-for-orca`. The plugin files moved from `plugin/` to the top of the repository.
+
 ## 1.3.0
 
 - Mute and unmute with Ctrl+M (was Ctrl+Alt+M).

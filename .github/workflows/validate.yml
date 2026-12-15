@@ -12,8 +12,8 @@ jobs:
           node <<'JS'
           const fs = require('node:fs')
           const assert = require('node:assert/strict')
-          const manifest = JSON.parse(fs.readFileSync('plugin/orca-plugin.json', 'utf8'))
+          const manifest = JSON.parse(fs.readFileSync('orca-plugin.json', 'utf8'))
           assert.equal(manifest.manifestVersion, 2)
           assert.equal(manifest.execution, 'trusted-worker')
-          assert.ok(fs.statSync('plugin/' + manifest.main).isFile())
+          assert.ok(fs.statSync(manifest.main).isFile())
           JS
