@@ -2,11 +2,11 @@
 
 [한국어](README.ko.md)
 
+<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 **TL;DR:** Speak to Me reads new Orca replies aloud from up to 40 recently active chats, even with the sidebar closed. Works on Windows, Mac and Linux, and you can give each bot its own voice.
 
 <img src="docs/cover.png" alt="Speak to Me: a large play button next to a reply being read aloud, with the current word marked">
-
-<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
 
 Ever walked away from your desk and wondered whether your agent was done yet?
 

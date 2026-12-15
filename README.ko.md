@@ -2,11 +2,11 @@
 
 [English](README.md)
 
+<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 **TL;DR:** Speak to Me는 최근 활동한 Orca 채팅 최대 40개에서 새 답이 오면 소리 내어 읽어 줍니다. 사이드바를 닫아도 되고, 봇마다 목소리를 따로 정할 수 있습니다. Windows, Mac, Linux에서 됩니다.
 
 <img src="docs/cover.png" alt="Speak to Me: 큰 재생 버튼 옆에서 답을 소리 내어 읽고, 지금 읽는 단어를 표시한 모습">
-
-<p align="center"><a href="https://github.com/impinethanku/speak-to-me-for-orca/releases"><img src="docs/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="docs/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="docs/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="docs/badges/platforms.svg" alt="platforms" height="28"></a></p>
 
 자리를 비운 사이에 에이전트가 일을 끝냈는지 궁금했던 적 있나요?
 
