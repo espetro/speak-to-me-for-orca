@@ -32,6 +32,8 @@ const PLAIN = /^(?!-)[^\u0000-\u001f\u007f]+$/u;
 const SAFE = /^(?!-)[\p{L}\p{N} ._:@-]+$/u;
 /** The only options this file passes; a value never gets through as one. */
 const FLAGS = new Set(["--bot", "--focus", "--terminal", "--worktree", "--json"]);
+/** Options followed by a value. */
+const TAKES_VALUE = new Set(["--bot", "--terminal", "--worktree"]);
 /** "id:<workspace id>" as built by openChat. */
 const WORKSPACE_ARG = /^id:(?!-)[^"%^&|<>!`$;\r\n]+$/;
 const SAFE_PATH = /^[^"%^&|<>!\r\n]+$/;
@@ -49,7 +51,9 @@ export function workspace(text: string): string {
 
 /** How to run `exe`: a program directly, or (Windows only) a .cmd through cmd.exe, which needs a shell. */
 export function invocation(exe: string, args: string[], platform = process.platform): { file: string; args: string[]; shell: boolean } {
-  for (const arg of args) if (!FLAGS.has(arg) && !PLAIN.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
+  // An option is never taken as the value of the option before it.
+  for (const [i, arg] of args.entries())
+    if (!(FLAGS.has(arg) && !TAKES_VALUE.has(args[i - 1] ?? "")) && !PLAIN.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
   const bare = !/[\\/]/.test(exe);
   const script = platform === "win32" && (bare || /\.(cmd|bat)$/i.test(exe));
   if (!script) return { file: exe, args, shell: false };

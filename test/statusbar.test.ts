@@ -63,3 +63,9 @@ test("through cmd.exe a path is allowed only after --worktree", () => {
   assert.throws(() => invocation("C:\\Orca\\orca.cmd", ["bot", "chats", "open", "id:a::/b"], "win32"));
   assert.doesNotThrow(() => invocation("/opt/orca", ["worktree", "activate", "--worktree", "id:a::/b"], "linux"));
 });
+
+test("an option is never the value of the option before it", () => {
+  assert.throws(() => invocation("C:\\Orca\\orca.exe", ["--bot", "--json"], "win32"), /unexpected characters/);
+  assert.throws(() => invocation("/opt/orca", ["terminal", "switch", "--terminal", "--focus"], "linux"), /unexpected characters/);
+  assert.doesNotThrow(() => invocation("/opt/orca", ["bot", "chats", "open", "s1", "--bot", "Nora", "--focus", "--json"], "linux"));
+});
