@@ -94,7 +94,7 @@ public static class SpeakToMeKeys {
           if (mod != 0) {
             if (down && downMod != mod) {
               if (armedMod == mod && !other && unchecked(k.time - armedAt) <= 300) { armedMod = 0; if (!OrcaInFront()) Fire("t:" + mod); }
-              else if (downMod == 0) { downMod = mod; other = false; }
+              else if (downMod == 0) { downMod = mod; other = false; if (armedMod != mod) armedMod = 0; }
               else { other = true; armedMod = 0; }
             } else if (up && downMod == mod) {
               if (!other) { armedMod = mod; armedAt = k.time; } else armedMod = 0;
@@ -160,6 +160,12 @@ export function watchAnywhere(keys: Record<string, string>, pressed: (command: s
   });
   let errors = "";
   child.stderr?.setEncoding("utf8").on("data", (chunk: string) => void (errors = (errors + chunk).slice(-500)));
+  child.on("error", (error) => {
+    if (helper !== child) return;
+    helper = undefined;
+    running = "";
+    log(`Speak to Me: the helper for shortcuts outside Orca could not start: ${error.message}`);
+  });
   child.on("exit", (code) => {
     if (helper !== child) return;
     helper = undefined;

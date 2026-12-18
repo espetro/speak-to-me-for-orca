@@ -26,12 +26,16 @@ test("the CLI gets only plain ids and names, and runs without a shell where it c
 });
 
 test("a chat id or bot name that looks like an option is refused before anything runs", async () => {
-  for (const bad of ["--focus", "--json", "--bot", "-x", "a b&c"]) {
+  for (const bad of ["--focus", "--json", "--bot", "-x", "a\nb"]) {
     assert.throws(() => value(bad), /unexpected characters/);
     await assert.rejects(openChat("chat:s1", bad), /unexpected characters/);
     await assert.rejects(openChat(`chat:${bad}`, "Nora"), /unexpected characters/);
   }
   assert.equal(value("총괄담당자"), "총괄담당자");
+  // Without a shell any name Orca printed gets through, as it is.
+  assert.equal(value("Research (Docs)"), "Research (Docs)");
+  assert.deepEqual(invocation("/opt/orca", ["bot", "chats", "open", "s1", "--bot", "Research (Docs)"], "darwin").args[5], "Research (Docs)");
+  assert.equal(invocation("C:\\Orca\\orca.exe", ["--bot", "R&D (x)"], "win32").shell, false);
 });
 
 test("Orca's key names become what the helper outside Orca watches", async () => {
@@ -44,16 +48,18 @@ test("Orca's key names become what the helper outside Orca watches", async () =>
   for (const none of ["", "M", "DoubleTap+Q", "Hyper+M", "Ctrl+Nope"]) assert.equal(encode(parseKey(none)), "");
 });
 
-test("a workspace id with a path gets through, shell characters in it do not", () => {
-  assert.equal(workspace("27ad5485::/Users/me/my project"), "27ad5485::/Users/me/my project");
+test("a workspace id with a path gets through, and through cmd.exe only without shell characters", () => {
+  assert.equal(workspace("27ad5485::/Users/me/R&D"), "27ad5485::/Users/me/R&D");
   assert.equal(workspace("a1::C:\\Users\\me\\work"), "a1::C:\\Users\\me\\work");
-  for (const bad of ["-x::/a", "a::/b & calc", "a::/b|c", "a::$(id)", "a::`id`", "a::/b;rm", "a::%PATH%"]) assert.throws(() => workspace(bad));
+  assert.throws(() => workspace("-x::/a"));
+  for (const bad of ["a::/b & calc", "a::/b|c", "a::$(id)", "a::`id`", "a::/b;rm", "a::%PATH%"])
+    assert.throws(() => invocation("C:\\Orca\\orca.cmd", ["worktree", "activate", "--worktree", `id:${bad}`], "win32"));
   assert.deepEqual(invocation("/opt/orca", ["worktree", "activate", "--worktree", "id:27ad::/Users/me"], "darwin").args, ["worktree", "activate", "--worktree", "id:27ad::/Users/me"]);
   const cmd = invocation("C:\\Orca\\orca.cmd", ["worktree", "activate", "--worktree", "id:a1::C:\\my work"], "win32");
   assert.equal(cmd.file, '"C:\\Orca\\orca.cmd" worktree activate --worktree "id:a1::C:\\my work"');
 });
 
-test("a path is allowed only after --worktree", () => {
-  assert.throws(() => invocation("/opt/orca", ["bot", "chats", "open", "id:a::/b"], "linux"));
+test("through cmd.exe a path is allowed only after --worktree", () => {
+  assert.throws(() => invocation("C:\\Orca\\orca.cmd", ["bot", "chats", "open", "id:a::/b"], "win32"));
   assert.doesNotThrow(() => invocation("/opt/orca", ["worktree", "activate", "--worktree", "id:a::/b"], "linux"));
 });

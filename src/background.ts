@@ -119,6 +119,10 @@ export function panelPulse(visible: boolean, next: Prefs | undefined, playing?: 
     const first = !prefs;
     prefs = next;
     if (first) showState();
+    // The letters shown for the bot and chat may have changed: the reply sounding now follows at once.
+    if (workerShown?.chat) workerShown = { ...workerShown, label: chatLabel(workerShown.chat) };
+    if (panelShown?.chat) panelShown = { ...panelShown, label: chatLabel(panelShown.chat) };
+    showSpeaking();
     onPrefs?.(prefs);
     try {
       writeFileSync(PREFS_FILE, JSON.stringify(prefs));

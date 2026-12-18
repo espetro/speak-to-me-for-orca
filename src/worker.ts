@@ -8,6 +8,7 @@
  *   speak, voices  -> Edge neural speech (src/tts.ts)
  */
 
+import { unwatchFile, watchFile } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { Activate } from "orca/worker";
 import { close, listVoices, synthesize, type Prosody } from "./tts.ts";
@@ -19,7 +20,7 @@ import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
 import * as bg from "./background.ts";
 import { botFolder, bots } from "./bots.ts";
-import { setShortcut, shortcuts } from "./shortcuts.ts";
+import { FILE as KEYS_FILE, setShortcut, shortcuts } from "./shortcuts.ts";
 import { label } from "./keys.ts";
 import { fit, TEXT_MAX, TIP_MAX } from "./fit.ts";
 import { stopAnywhere, watchAnywhere } from "./globalkeys.ts";
@@ -263,7 +264,8 @@ const activate: Activate = (orca) => {
   };
   orca.commands.register("speakToMe.skip", skip);
   // The same keys while another window is in front (Windows), unless turned off in the panel.
-  let anywhereOn = true;
+  // Nothing is watched until the panel's settings are known, so a lost setting never turns it back on.
+  let anywhereOn = false;
   const anywhere = () => {
     let keys: Record<string, string> = {};
     try {
@@ -275,9 +277,11 @@ const activate: Activate = (orca) => {
     watchAnywhere(keys, (command) => actions[command]?.(), (line) => orca.log(line));
   };
   bg.watchPrefs((prefs) => {
-    anywhereOn = prefs?.anywhere ?? true;
+    anywhereOn = prefs ? (prefs.anywhere ?? true) : false;
     anywhere();
   });
+  // Keys changed in Orca's own keybindings file (and reloaded there) are followed outside Orca too.
+  if (process.platform === "win32") watchFile(KEYS_FILE, { interval: 2000 }, () => (anywhere(), bg.refreshState()));
 
   orca.commands.register("speakToMe.toggleAutoRead", () => void bg.toggleMuted());
   orca.commands.register("speakToMe.openReading", () => {
@@ -324,4 +328,4 @@ const activate: Activate = (orca) => {
 };
 
 export default activate;
-export const deactivate = () => (stopAnywhere(), bg.stop(), close());
+export const deactivate = () => (unwatchFile(KEYS_FILE), stopAnywhere(), bg.stop(), close());

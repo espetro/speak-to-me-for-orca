@@ -23,40 +23,40 @@ async function cli(): Promise<string> {
   return process.platform === "linux" ? "orca-ide" : "orca";
 }
 
+/** Never an option and never a control character: enough when no shell reads the line. */
+const PLAIN = /^(?!-)[^\u0000-\u001f\u007f]+$/u;
 /**
- * Only ids and names Orca itself printed go on the command line: letters, digits, spaces and . _ : @ -,
- * never first a "-" that would read as an option. Anything else is refused rather than escaped.
+ * When cmd.exe reads the line (a .cmd CLI on Windows) only these get through: letters, digits, spaces and . _ : @ -,
+ * and, after --worktree, a workspace path without anything cmd.exe reads. Anything else is refused rather than escaped.
  */
 const SAFE = /^(?!-)[\p{L}\p{N} ._:@-]+$/u;
 /** The only options this file passes; a value never gets through as one. */
 const FLAGS = new Set(["--bot", "--focus", "--terminal", "--worktree", "--json"]);
-/** "id:<workspace id>" as built by openChat, checked by workspace(). */
+/** "id:<workspace id>" as built by openChat. */
 const WORKSPACE_ARG = /^id:(?!-)[^"%^&|<>!`$;\r\n]+$/;
 const SAFE_PATH = /^[^"%^&|<>!\r\n]+$/;
 
 /** A value from Orca (chat id, bot name, handle) checked before it goes next to an option; never an option itself. */
 export function value(text: string): string {
-  if (!SAFE.test(text)) throw new Error(`unexpected characters in ${JSON.stringify(text)}`);
+  if (!PLAIN.test(text)) throw new Error(`unexpected characters in ${JSON.stringify(text)}`);
   return text;
 }
 
-/**
- * A workspace id from Orca, such as "<repo id>::/Users/me/project" or "<repo id>::C:\\work": it carries a path,
- * so slashes, colons and spaces are allowed, but nothing a shell reads and never a leading "-".
- */
+/** A workspace id from Orca, such as "<repo id>::/Users/me/R&D" or "<repo id>::C:\\work": a path, never an option. */
 export function workspace(text: string): string {
-  if (!/^(?!-)[^"%^&|<>!`$;\r\n]+$/.test(text)) throw new Error(`unexpected characters in ${JSON.stringify(text)}`);
-  return text;
+  return value(text);
 }
 
 /** How to run `exe`: a program directly, or (Windows only) a .cmd through cmd.exe, which needs a shell. */
 export function invocation(exe: string, args: string[], platform = process.platform): { file: string; args: string[]; shell: boolean } {
-  // A workspace id is allowed only as the value of --worktree.
-  for (const [i, arg] of args.entries()) if (!FLAGS.has(arg) && !SAFE.test(arg) && !(args[i - 1] === "--worktree" && WORKSPACE_ARG.test(arg))) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
+  for (const arg of args) if (!FLAGS.has(arg) && !PLAIN.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
   const bare = !/[\\/]/.test(exe);
   const script = platform === "win32" && (bare || /\.(cmd|bat)$/i.test(exe));
   if (!script) return { file: exe, args, shell: false };
   if (!SAFE_PATH.test(exe)) throw new Error("Orca's CLI path has characters the shell would read");
+  // cmd.exe reads this line: only plain names, and a workspace path only as the value of --worktree.
+  for (const [i, arg] of args.entries())
+    if (!FLAGS.has(arg) && !SAFE.test(arg) && !(args[i - 1] === "--worktree" && WORKSPACE_ARG.test(arg))) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
   // Unquoted when found on PATH: a quoted bare name gives .cmd files a wrong %~dp0.
   const quote = (a: string) => (a.includes(" ") ? `"${a}"` : a);
   return { file: [bare ? exe : `"${exe}"`, ...args.map(quote)].join(" "), args: [], shell: true };
