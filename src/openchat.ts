@@ -51,7 +51,8 @@ export function workspace(text: string): string {
 
 /** How to run `exe`: a program directly, or (Windows only) a .cmd through cmd.exe, which needs a shell. */
 export function invocation(exe: string, args: string[], platform = process.platform): { file: string; args: string[]; shell: boolean } {
-  for (const arg of args) if (!FLAGS.has(arg) && !SAFE.test(arg) && !WORKSPACE_ARG.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
+  // A workspace id is allowed only as the value of --worktree.
+  for (const [i, arg] of args.entries()) if (!FLAGS.has(arg) && !SAFE.test(arg) && !(args[i - 1] === "--worktree" && WORKSPACE_ARG.test(arg))) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
   const bare = !/[\\/]/.test(exe);
   const script = platform === "win32" && (bare || /\.(cmd|bat)$/i.test(exe));
   if (!script) return { file: exe, args, shell: false };

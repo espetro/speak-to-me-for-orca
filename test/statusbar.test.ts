@@ -52,3 +52,8 @@ test("a workspace id with a path gets through, shell characters in it do not", (
   const cmd = invocation("C:\\Orca\\orca.cmd", ["worktree", "activate", "--worktree", "id:a1::C:\\my work"], "win32");
   assert.equal(cmd.file, '"C:\\Orca\\orca.cmd" worktree activate --worktree "id:a1::C:\\my work"');
 });
+
+test("a path is allowed only after --worktree", () => {
+  assert.throws(() => invocation("/opt/orca", ["bot", "chats", "open", "id:a::/b"], "linux"));
+  assert.doesNotThrow(() => invocation("/opt/orca", ["worktree", "activate", "--worktree", "id:a::/b"], "linux"));
+});
