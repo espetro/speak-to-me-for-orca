@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fit } from "../src/fit.ts";
-import { invocation, openChat, value } from "../src/openchat.ts";
+import { invocation, openChat, value, workspace } from "../src/openchat.ts";
 
 test("status bar text is cut to Orca's limit without splitting a character", () => {
   const emoji = "😀".repeat(64);
@@ -42,4 +42,13 @@ test("Orca's key names become what the helper outside Orca watches", async () =>
   assert.equal(encode(parseKey("Alt+F4")), "k:2:115");
   assert.equal(encode(parseKey("Ctrl+Comma")), "k:1:188");
   for (const none of ["", "M", "DoubleTap+Q", "Hyper+M", "Ctrl+Nope"]) assert.equal(encode(parseKey(none)), "");
+});
+
+test("a workspace id with a path gets through, shell characters in it do not", () => {
+  assert.equal(workspace("27ad5485::/Users/me/my project"), "27ad5485::/Users/me/my project");
+  assert.equal(workspace("a1::C:\\Users\\me\\work"), "a1::C:\\Users\\me\\work");
+  for (const bad of ["-x::/a", "a::/b & calc", "a::/b|c", "a::$(id)", "a::`id`", "a::/b;rm", "a::%PATH%"]) assert.throws(() => workspace(bad));
+  assert.deepEqual(invocation("/opt/orca", ["worktree", "activate", "--worktree", "id:27ad::/Users/me"], "darwin").args, ["worktree", "activate", "--worktree", "id:27ad::/Users/me"]);
+  const cmd = invocation("C:\\Orca\\orca.cmd", ["worktree", "activate", "--worktree", "id:a1::C:\\my work"], "win32");
+  assert.equal(cmd.file, '"C:\\Orca\\orca.cmd" worktree activate --worktree "id:a1::C:\\my work"');
 });

@@ -30,6 +30,8 @@ async function cli(): Promise<string> {
 const SAFE = /^(?!-)[\p{L}\p{N} ._:@-]+$/u;
 /** The only options this file passes; a value never gets through as one. */
 const FLAGS = new Set(["--bot", "--focus", "--terminal", "--worktree", "--json"]);
+/** "id:<workspace id>" as built by openChat, checked by workspace(). */
+const WORKSPACE_ARG = /^id:(?!-)[^"%^&|<>!`$;\r\n]+$/;
 const SAFE_PATH = /^[^"%^&|<>!\r\n]+$/;
 
 /** A value from Orca (chat id, bot name, handle) checked before it goes next to an option; never an option itself. */
@@ -38,9 +40,18 @@ export function value(text: string): string {
   return text;
 }
 
+/**
+ * A workspace id from Orca, such as "<repo id>::/Users/me/project" or "<repo id>::C:\\work": it carries a path,
+ * so slashes, colons and spaces are allowed, but nothing a shell reads and never a leading "-".
+ */
+export function workspace(text: string): string {
+  if (!/^(?!-)[^"%^&|<>!`$;\r\n]+$/.test(text)) throw new Error(`unexpected characters in ${JSON.stringify(text)}`);
+  return text;
+}
+
 /** How to run `exe`: a program directly, or (Windows only) a .cmd through cmd.exe, which needs a shell. */
 export function invocation(exe: string, args: string[], platform = process.platform): { file: string; args: string[]; shell: boolean } {
-  for (const arg of args) if (!FLAGS.has(arg) && !SAFE.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
+  for (const arg of args) if (!FLAGS.has(arg) && !SAFE.test(arg) && !WORKSPACE_ARG.test(arg)) throw new Error(`unexpected characters in ${JSON.stringify(arg)}`);
   const bare = !/[\\/]/.test(exe);
   const script = platform === "win32" && (bare || /\.(cmd|bat)$/i.test(exe));
   if (!script) return { file: exe, args, shell: false };
@@ -79,6 +90,6 @@ export async function openChat(id: string, bot: string): Promise<void> {
   const terminal = place.terminalHandle ?? place.terminal ?? place.handle;
   if (terminal && place.kind === "terminal") return void (await orca(["terminal", "switch", "--terminal", value(String(terminal))]));
   if (String(place.worktreeId).startsWith("folder:") && place.workspace) return void (await orca(["bot", "chats", "open", sid, "--bot", value(String(place.workspace)), "--focus"]));
-  if (place.worktreeId) return void (await orca(["worktree", "activate", "--worktree", `id:${value(String(place.worktreeId))}`]));
+  if (place.worktreeId) return void (await orca(["worktree", "activate", "--worktree", `id:${workspace(String(place.worktreeId))}`]));
   throw new Error("Orca no longer has this chat.");
 }
