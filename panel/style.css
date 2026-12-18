@@ -657,7 +657,8 @@ body.playing .player .icon-pause {
 
 /* ---------- form parts ---------- */
 
-input[type="text"] {
+input[type="text"],
+input[type="number"] {
   width: 100%;
   min-width: 0;
   height: 30px;
@@ -673,7 +674,8 @@ input[type="text"]::placeholder {
   color: var(--muted);
 }
 
-input[type="text"]:hover {
+input[type="text"]:hover,
+input[type="number"]:hover {
   border-color: var(--muted);
 }
 

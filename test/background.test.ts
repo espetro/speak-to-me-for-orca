@@ -636,3 +636,29 @@ test("before the panel was ever opened the status does not claim to read", async
   assert.deepEqual(states, [false, true]);
   fresh.watchState(({ ready }) => assert.equal(ready, true)); // and it is remembered
 });
+
+test("the status bar names the chat being read, by the worker or the panel, and only while it sounds", () =>
+  oneChat("S", 19_000_000, async ({ run, answer, state }) => {
+    const shown = () => state() as unknown as { speaking: string; sounding: boolean };
+    await run(2);
+    answer("1");
+    await run(4);
+    assert.deepEqual([shown().speaking, shown().sounding], ["S", true]);
+    background.skip();
+    assert.deepEqual([shown().speaking, shown().sounding], ["", false]);
+    // The panel plays one: its pulses repeat the same, and the name stays.
+    background.panelPlays("chat:S:1", true, true, "chat:S");
+    for (let i = 0; i < 3; i++) background.panelPulse(true, undefined, { id: "chat:S:1", finished: true, sounded: true, chat: "chat:S" });
+    assert.deepEqual([shown().speaking, shown().sounding], ["S", true]);
+    // Pausing reading aloud does not take away what the panel plays.
+    await background.setMuted(true);
+    assert.deepEqual([shown().speaking, shown().sounding], ["S", true]);
+    await background.setMuted(false);
+    background.panelPulse(true, undefined, {});
+    assert.deepEqual([shown().speaking, shown().sounding], ["", false]);
+    // A chat not looked at here has no name, but the stop button still shows.
+    background.panelPlays("chat:T:1", true, true, "chat:T");
+    assert.deepEqual([shown().speaking, shown().sounding], ["", true]);
+    background.panelPlays(undefined);
+    assert.deepEqual([shown().speaking, shown().sounding], ["", false]);
+  }));

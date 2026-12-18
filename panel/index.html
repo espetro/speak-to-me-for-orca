@@ -76,7 +76,10 @@
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
           </label>
           <label class="row"><span>Highlight each word</span><input id="wordHighlight" class="switch" type="checkbox" role="switch" /></label>
+          <label class="row"><span>Bot name in status bar</span><input id="barBot" type="number" min="0" max="64" step="1" inputmode="numeric" /></label>
+          <label class="row"><span>Chat title in status bar</span><input id="barTitle" type="number" min="0" max="64" step="1" inputmode="numeric" /></label>
         </div>
+        <p class="help">While a reply is read, the status bar names its chat. These set how many characters of each part it shows; 0 leaves that part out.</p>
         <details>
           <summary>Code, links and tables<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
           <div class="rows more-body">
@@ -138,6 +141,7 @@
           <label class="row"><span>Reading on or off</span><span class="select"><select data-shortcut="toggleAutoRead"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
           <label class="row"><span>Skip to the next</span><span class="select"><select data-shortcut="skip"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
           <label class="row"><span>Latest reply, or stop</span><span class="select"><select data-shortcut="latest"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></label>
+          <label id="anywhere-row" class="row" hidden><span>Also outside Orca</span><input id="anywhere" class="switch" type="checkbox" role="switch" /></label>
         </div>
         <p id="shortcut-note" class="help">A new key works after you restart Orca. To use it right away, open Orca's Settings → Shortcuts and choose "Reload from disk" in the menu beside "Edit file in Orca".</p>
       </div>

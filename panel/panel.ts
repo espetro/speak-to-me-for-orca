@@ -41,6 +41,11 @@ const defaults = {
   /** Bots (by folder name) and words that are not read aloud. */
   mutedBots: [] as string[],
   mutedWords: [] as string[],
+  /** Characters of the bot name and the chat title in the status bar while reading. */
+  barBot: 2,
+  barTitle: 6,
+  /** The shortcuts also work while another window is in front (Windows). */
+  anywhere: true,
   /** Voice short names, in the order they were starred. */
   favourites: [] as string[],
 };
@@ -147,6 +152,8 @@ let stage: HTMLElement | undefined;
 let owner: string | undefined;
 /** The bot (folder name) whose reply is loaded, and the one whose chat is shown. */
 let ownerBot: string | undefined;
+/** The conversation the playing reply came from, so the status bar can name it. */
+let ownerChat: string | null = null;
 let shownBot: string | undefined;
 /** The bot the player is about: the one being read, else the one shown. */
 const playerBot = () => (state === "idle" ? shownBot : ownerBot);
@@ -218,7 +225,7 @@ const finishedReply = (id: string) => {
   const reply = replies.find((r) => r.id === id);
   return reply ? (reply.ready ?? reply.done) : toldFinished;
 };
-const describe = (id: string | undefined): Record<string, string | boolean> => (id ? { id, sounded, finished: finishedReply(id) } : {});
+const describe = (id: string | undefined): Record<string, string | boolean> => (id ? { id, sounded, finished: finishedReply(id), chat: ownerChat ?? "" } : {});
 const playingNow = () => describe(state === "playing" || state === "loading" ? owner : undefined);
 
 /** Stopped by the person while still loading: they don't want it read by the worker a moment later. */
@@ -442,6 +449,7 @@ function load_(id: string, text: string, into: HTMLElement): boolean {
   owner = id;
   sounded = fellBack = false;
   ownerBot = shownBot;
+  ownerChat = shownConversation;
   stageText(text, into);
   if (!sentences.length) {
     setStatus("Nothing to read in that.");
@@ -664,6 +672,9 @@ async function pulse() {
         rules: settings.rules,
         mutedBots: settings.mutedBots,
         mutedWords: settings.mutedWords,
+        barBot: settings.barBot,
+        barTitle: settings.barTitle,
+        anywhere: settings.anywhere,
         voice: settings.voice,
         botVoices: settings.botVoices,
         rate: signed(settings.rate, "%"),
@@ -798,6 +809,8 @@ function renderSettings() {
   }
   $<HTMLInputElement>("wordHighlight").checked = settings.wordHighlight;
   $<HTMLSelectElement>("notes").value = settings.notes ? "notes" : "answer";
+  $<HTMLInputElement>("barBot").value = String(settings.barBot);
+  $<HTMLInputElement>("barTitle").value = String(settings.barTitle);
   for (const key of RULE_SELECTS) $<HTMLSelectElement>(`rule-${key}`).value = settings.rules[key];
   $<HTMLInputElement>("rule-shortCode").checked = settings.rules.shortCode > 0;
   $<HTMLInputElement>("rule-shortCode").disabled = settings.rules.code !== "mention";
@@ -842,6 +855,15 @@ $<HTMLInputElement>("autoRead").addEventListener("change", (e) => {
   request("setMuted", { muted: !(e.target as HTMLInputElement).checked }).catch((error) => setStatus(errorText(error), true));
 });
 $<HTMLInputElement>("wordHighlight").addEventListener("change", (e) => setSettings({ wordHighlight: (e.target as HTMLInputElement).checked }));
+for (const key of ["barBot", "barTitle"] as const) {
+  $<HTMLInputElement>(key).addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const n = Math.round(Number(input.value));
+    const value = Number.isFinite(n) && input.value !== "" ? Math.min(64, Math.max(0, n)) : defaults[key];
+    input.value = String(value);
+    setSettings({ [key]: value });
+  });
+}
 $<HTMLSelectElement>("notes").addEventListener("change", (e) => setSettings({ notes: (e.target as HTMLSelectElement).value === "notes" }));
 for (const key of RULE_SELECTS) {
   $<HTMLSelectElement>(`rule-${key}`).addEventListener("change", (e) =>
@@ -1006,7 +1028,11 @@ function showShortcuts({ current, defaults, groups, platform }: Shortcuts) {
     picker.value = current[mine];
     picker.disabled = !groups.length;
   }
+  // Outside Orca: Windows only.
+  $("anywhere-row").hidden = platform !== "win32";
+  $<HTMLInputElement>("anywhere").checked = settings.anywhere;
 }
+$<HTMLInputElement>("anywhere").addEventListener("change", (e) => setSettings({ anywhere: (e.target as HTMLInputElement).checked }));
 
 async function loadShortcuts() {
   try {
@@ -1064,9 +1090,10 @@ function hear(delay = 350, voice = settings.voice) {
   }, delay);
 }
 // Favourites, bot voices and the "Don't read" lists survive a reset: they are collections, not settings to undo.
-ui.reset.addEventListener("click", () =>
-  setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, botVoices: settings.botVoices, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords }),
-);
+ui.reset.addEventListener("click", () => {
+  setSettings({ ...defaults, rules: { ...defaultRules }, favourites: settings.favourites, botVoices: settings.botVoices, mutedBots: settings.mutedBots, mutedWords: settings.mutedWords });
+  void loadShortcuts(); // the lists of keys outside Orca show the defaults again
+});
 // The plugin's page on GitHub, for bug reports and suggestions. Only where Orca can open a browser.
 const REPO = "https://github.com/impinethanku/speak-to-me-for-orca";
 ui.repo.hidden = !orca.shell;
