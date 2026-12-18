@@ -56,14 +56,18 @@ Give a bot its own voice and you can tell whose reply it is without looking.
 | `Ctrl` twice | Skips to the next waiting reply |
 | `Ctrl+Alt+R` | Stops what's playing. If nothing is, reads the latest reply again. |
 
-The label in Orca's status bar shows how it's going. Click it to turn reading on or off.
+On Windows, these also work while another app is in front. Turn **Also outside Orca** off in the panel's Shortcuts to keep them inside Orca. They never block the key for the other app.
+
+**Speak to Me** in Orca's status bar shows how it's going. Click it to turn reading on or off.
 
 | Status bar | What it means |
 | --- | --- |
-| **Speak to Me** | Reading new replies |
-| **Speak to Me off** | Turned off |
-| **Speak to Me: not set up** | Open the panel once to start |
-| **Speak to Me: not read** | The voice service failed, even after another try. Press `Ctrl+Alt+R` to hear the reply. |
+| ▶ **Speak to Me** | Reading new replies |
+| ❚❚ **Speak to Me** | Turned off |
+| ⓘ **Speak to Me** | Open the panel once to start |
+| ⚠ **Speak to Me** | The voice service failed, even after another try. Press `Ctrl+Alt+R` to hear the reply. |
+
+While a reply is read, two more show up in front of it: a red ■ that stops this reply and goes on to the next one, and the bot and chat it comes from. Click the name to open that chat. How many letters of each to show is set in the panel's Reading section.
 
 On a Mac, the last one is `Control+Option+R`. The others are the same. If `Control+M` does nothing while you type in another language, switch to English input first.
 
