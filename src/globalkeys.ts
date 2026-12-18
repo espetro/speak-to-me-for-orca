@@ -148,6 +148,8 @@ export function watchAnywhere(keys: Record<string, string>, pressed: (command: s
   helper = child;
   let rest = "";
   child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+    // A helper being replaced can still see a key before it exits; only the current one acts.
+    if (helper !== child) return;
     const lines = (rest + chunk).split(/\r?\n/);
     rest = lines.pop() ?? "";
     for (const line of lines) {

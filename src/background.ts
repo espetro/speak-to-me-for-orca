@@ -345,7 +345,9 @@ function botName(chat: Chat): string {
 function chatLabel(chat: Chat): string {
   const name = botName(chat);
   const cut = (text: string, max: number) => (max <= 0 ? "" : [...text].length > max ? `${[...text].slice(0, max).join("")}…` : text);
-  const parts = [name === chat.title ? "" : cut(name, prefs?.barBot ?? BAR_BOT), cut(chat.title, prefs?.barTitle ?? BAR_TITLE)];
+  // Saved settings are checked again here: a bad value falls back to the default.
+  const size = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? Math.min(64, Math.max(0, Math.round(value))) : fallback);
+  const parts = [name === chat.title ? "" : cut(name, size(prefs?.barBot, BAR_BOT)), cut(chat.title, size(prefs?.barTitle, BAR_TITLE))];
   return parts.filter(Boolean).join(" · ");
 }
 
