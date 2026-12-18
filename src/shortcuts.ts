@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULTS, free, label, type Command } from "./keys.ts";
 
-const FILE = join(homedir(), ".orca", "keybindings.json");
+export const FILE = join(homedir(), ".orca", "keybindings.json");
 const PLUGIN = "impinethanku.speak-to-me";
 const COMMANDS = Object.keys(DEFAULTS) as Command[];
 

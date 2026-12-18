@@ -8,17 +8,22 @@
  *   speak, voices  -> Edge neural speech (src/tts.ts)
  */
 
+import { unwatchFile, watchFile } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { Activate } from "orca/worker";
 import { close, listVoices, synthesize, type Prosody } from "./tts.ts";
 import * as chat from "./sources/chat.ts";
+import { openChat } from "./openchat.ts";
 import * as terminal from "./sources/transcripts.ts";
 import type { Conversation, Reply } from "./replies.ts";
 import { engine } from "./sqlite.ts";
 import { focus } from "./sources/focus.ts";
 import * as bg from "./background.ts";
 import { botFolder, bots } from "./bots.ts";
-import { setShortcut, shortcuts } from "./shortcuts.ts";
+import { FILE as KEYS_FILE, setShortcut, shortcuts } from "./shortcuts.ts";
+import { label } from "./keys.ts";
+import { fit, TEXT_MAX, TIP_MAX } from "./fit.ts";
+import { stopAnywhere, watchAnywhere } from "./globalkeys.ts";
 import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
 
 // ---------- speech ----------
@@ -217,14 +222,17 @@ const activate: Activate = (orca) => {
   orca.panels.handle("replies", (input) => replies(input));
   orca.panels.handle("setMuted", (input) => bg.setMuted(Boolean((input as { muted?: boolean } | undefined)?.muted)));
   orca.panels.handle("playing", (input) => {
-    const { id, finished, sounded } = (input ?? {}) as bg.Playing;
-    bg.panelPlays(id, finished, sounded);
+    const { id, finished, sounded, chat } = (input ?? {}) as bg.Playing;
+    bg.panelPlays(id, finished, sounded, chat);
   });
   orca.panels.handle("bots", () => bots());
   orca.panels.handle("shortcuts", () => shortcuts());
   orca.panels.handle("setShortcut", (input) => {
     const { command = "", key = "" } = (input ?? {}) as { command?: string; key?: string };
-    return setShortcut(command, key);
+    const result = setShortcut(command, key);
+    bg.refreshState(); // the tooltips name the keys
+    anywhere(); // and the keys outside Orca follow
+    return result;
   });
   orca.panels.handle("pulse", async (input) => {
     const { visible = true, prefs, playing } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; playing?: bg.Playing };
@@ -243,38 +251,81 @@ const activate: Activate = (orca) => {
     synth: (text, prosody) => synthesize(text, prosody as Prosody),
   });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
-  orca.commands.register("speakToMe.latest", () => {
+  const latest = () => {
     // The worker reads aloud, so the shortcut works with the sidebar closed.
     if (bg.readingNow()) return bg.stopReading();
     if (bg.panelPlaying()) return orca.panels.post("skip");
     void bg.readLatest();
-  });
-  orca.commands.register("speakToMe.skip", () => {
+  };
+  orca.commands.register("speakToMe.latest", latest);
+  const skip = () => {
     bg.skip();
     orca.panels.post("skip"); // a reply played from the panel stops there
+  };
+  orca.commands.register("speakToMe.skip", skip);
+  // The same keys while another window is in front (Windows), unless turned off in the panel.
+  // Nothing is watched until the panel's settings are known, so a lost setting never turns it back on.
+  let anywhereOn = false;
+  const anywhere = () => {
+    let keys: Record<string, string> = {};
+    try {
+      keys = anywhereOn ? shortcuts().current : {};
+    } catch {
+      // unreadable shortcut file: nothing is watched
+    }
+    const actions: Record<string, () => void> = { skip, toggleAutoRead: () => void bg.toggleMuted(), latest };
+    watchAnywhere(keys, (command) => actions[command]?.(), (line) => orca.log(line));
+  };
+  bg.watchPrefs((prefs) => {
+    anywhereOn = prefs ? (prefs.anywhere ?? true) : false;
+    anywhere();
   });
+  // Keys changed in Orca's own keybindings file (and reloaded there) are followed outside Orca too.
+  if (process.platform === "win32") watchFile(KEYS_FILE, { interval: 2000 }, () => (anywhere(), bg.refreshState()));
+
   orca.commands.register("speakToMe.toggleAutoRead", () => void bg.toggleMuted());
+  orca.commands.register("speakToMe.openReading", () => {
+    const chat = bg.readingChat();
+    if (!chat) return;
+    openChat(chat.id, chat.bot).catch((error) => orca.log(`Speak to Me: could not open the chat: ${(error as Error).message}`));
+  });
   // The status bar item shows on/off; having one also keeps this worker running, so replies are read
   // after a restart and Orca does not stop it when idle.
-  bg.watchState(({ muted, ready, problem }) => {
-    const on = ready && !muted;
+  bg.watchState(({ muted, ready, problem, speaking, sounding }) => {
+    // The keys in use now, as the person set them in the panel; none set, none named.
+    let keys: Record<string, string> = {};
+    try {
+      keys = shortcuts().current;
+    } catch {
+      // the tooltips just leave the key out
+    }
+    const hint = (command: "toggleAutoRead" | "skip") => (keys[command] ? ` (${label(keys[command], process.platform)})` : "");
+    const named = fit(speaking, TEXT_MAX);
+    void orca.host
+      .call("statusBar.update", named ? { id: "reading", visible: true, text: named, tone: "warning", tooltip: fit(`Reading ${named}. Click to open the chat.`, TIP_MAX) } : { id: "reading", visible: false })
+      .catch(() => {});
+    // Shown while a reply sounds, whether or not its chat has a name to show.
+    void orca.host
+      .call("statusBar.update", { id: "stop", visible: sounding, tooltip: `Stop this reply and go on to the next one waiting${hint("skip")}.` })
+      .catch(() => {});
     void orca.host
       .call("statusBar.update", {
         id: "autoread",
-        text: muted ? "Speak to Me off" : !ready ? "Speak to Me: not set up" : problem ? "Speak to Me: not read" : "Speak to Me",
-        icon: on ? "play" : "pause",
-        tone: on && !problem ? "accent" : "neutral",
+        // Always the same text, so the item keeps its width; the icon and colour say the state.
+        text: "Speak to Me",
+        icon: muted ? "pause" : !ready ? "info" : problem ? "warning" : "play",
+        tone: muted || !ready ? "neutral" : problem ? "warning" : "accent",
         tooltip: muted
-          ? "Not reading replies aloud. Click to turn on."
+          ? `Paused: not reading replies aloud. Click to turn on${hint("toggleAutoRead")}.`
           : !ready
             ? "Open the Speak to Me panel once to start reading replies aloud."
             : problem
-              ? `The last reply was not read: ${problem}. Press the shortcut for the latest reply to try again.`
-              : "Reading new replies aloud. Click to turn off.",
+              ? fit(`The last reply was not read: ${problem}. Press the shortcut for the latest reply to try again.`, TIP_MAX)
+              : `Reading new replies aloud. Click to pause${hint("toggleAutoRead")}.`,
       })
       .catch(() => {});
   });
 };
 
 export default activate;
-export const deactivate = () => (bg.stop(), close());
+export const deactivate = () => (unwatchFile(KEYS_FILE), stopAnywhere(), bg.stop(), close());

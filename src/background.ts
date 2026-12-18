@@ -34,6 +34,11 @@ export type Prefs = {
   rate: string;
   pitch: string;
   volume: string;
+  /** Characters of the bot name and of the chat title shown in the status bar while reading; 0 leaves it out. */
+  barBot?: number;
+  barTitle?: number;
+  /** The shortcuts also work while another window is in front (Windows). On unless turned off. */
+  anywhere?: boolean;
 };
 
 type Deps = {
@@ -61,6 +66,9 @@ const AHEAD = 3;
 /** Pause kept after a piece's last word. Clips end with about a second of silence. */
 const TAIL = 0.2;
 const HNS = 1e7;
+/** How much of the bot name and the chat title the status bar shows unless the panel says otherwise. */
+export const BAR_BOT = 2;
+export const BAR_TITLE = 6;
 const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
 /** A Mac plays files with its own afplay, so nothing needs installing there. */
 const MAC = process.platform === "darwin";
@@ -80,6 +88,8 @@ let panelSeen = 0;
 /** When the panel last pulsed, visible or not, and whether it is playing a reply itself. */
 let panelPulsed = 0;
 let panelSounding = false;
+/** What the panel plays now, for the status bar: its chat id and the name last found for it. */
+let panelShown: { chatId: string; label: string; chat?: Chat } | undefined;
 /** Why the last reply was not read, until one is. */
 let problem = "";
 let ticking = false;
@@ -90,17 +100,30 @@ let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Called on every panel pulse. */
 /** What the panel is playing; undefined for nothing. */
-export type Playing = { id?: string; finished?: boolean; sounded?: boolean };
+/** `chat` is the conversation the panel plays from, for the status bar. */
+export type Playing = { id?: string; finished?: boolean; sounded?: boolean; chat?: string };
+
+let onPrefs: ((prefs: Prefs | undefined) => void) | undefined;
+/** Calls `show` with the settings now and each time the panel changes them. */
+export function watchPrefs(show: (prefs: Prefs | undefined) => void) {
+  onPrefs = show;
+  show(prefs);
+}
 
 export function panelPulse(visible: boolean, next: Prefs | undefined, playing?: Playing) {
   panelPulsed = Date.now();
   if (visible) panelSeen = Date.now();
   // The same as its own message said, in case that one was missed or the panel was given up on.
-  if (playing) panelPlays(playing.id, playing.finished, playing.sounded);
+  if (playing) panelPlays(playing.id, playing.finished, playing.sounded, playing.chat);
   if (next && JSON.stringify(next) !== JSON.stringify(prefs)) {
     const first = !prefs;
     prefs = next;
     if (first) showState();
+    // The letters shown for the bot and chat may have changed: the reply sounding now follows at once.
+    if (workerShown?.chat) workerShown = { ...workerShown, label: chatLabel(workerShown.chat) };
+    if (panelShown?.chat) panelShown = { ...panelShown, label: chatLabel(panelShown.chat) };
+    showSpeaking();
+    onPrefs?.(prefs);
     try {
       writeFileSync(PREFS_FILE, JSON.stringify(prefs));
     } catch {
@@ -116,13 +139,25 @@ export const isMuted = () => muted;
  * The panel started or stopped playing a reply: two voices at once help nobody. `sounded` is false while its
  * speech is still being made: if that fails, nothing was heard and the reply keeps its turn here.
  */
-export function panelPlays(id: string | undefined, finished = true, sounded = true) {
+export function panelPlays(id: string | undefined, finished = true, sounded = true, chatId = "") {
   panelSounding = id !== undefined;
-  // The panel ended without a sound: what it interrupted here is read after all.
-  if (id === undefined) return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
+  if (id === undefined) {
+    // Only what the panel showed leaves the status bar; a reply read here keeps its own.
+    panelShown = undefined;
+    showSpeaking();
+    // The panel ended without a sound: what it interrupted here is read after all.
+    return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
+  }
   if (reading && readingItem?.reply.id === id) interrupted = readingItem;
   else if (interrupted?.reply.id !== id) interrupted = undefined;
-  stopReading();
+  // The panel repeats this with every pulse: only a reply read here is stopped, and only once.
+  if (reading) stopReading();
+  const chat = chats.find((c) => c.id === chatId);
+  // Not among the chats looked at here (a terminal, or an old chat): the name found before stays, else none.
+  const label = chat ? chatLabel(chat) : panelShown?.chatId === chatId ? panelShown.label : "";
+  const known = chat ?? (panelShown?.chatId === chatId ? panelShown.chat : undefined);
+  panelShown = { chatId, label, chat: known };
+  showSpeaking();
   if (sounded) interrupted = undefined;
   if (finished && sounded) heard(id); // one still being written is read when it is done
 }
@@ -136,10 +171,39 @@ function heard(id: string) {
 }
 
 /** `ready` is false until the panel has been opened once: it holds the voice and the other settings. */
-export type State = { muted: boolean; ready: boolean; problem: string };
+/** `speaking` names the chat being read aloud now ("bot · chat title"), empty in silence. */
+export type State = { muted: boolean; ready: boolean; problem: string; speaking: string; sounding: boolean };
 let onState: ((state: State) => void) | undefined;
-const showState = () => onState?.({ muted, ready: prefs !== undefined, problem });
+/** A reply this worker reads aloud now (not a spoken note), with its chat's name for the status bar. */
+let workerShown: { label: string; chat?: Chat } | undefined;
+let speaking = "";
+let sounding = false;
+/** The chat being read aloud now, for the status bar item that opens it. */
+let speakingChat: { id: string; bot: string } | undefined;
+export const readingChat = () => speakingChat;
+const showState = () => onState?.({ muted, ready: prefs !== undefined, problem, speaking, sounding });
+/** The worker's own reply first, else what the panel plays; the stop button shows while either sounds. */
+function showSpeaking() {
+  const shown = workerShown ?? (panelSounding ? panelShown : undefined);
+  const chat = shown?.chat;
+  speakingChat = shown?.label && chat ? { id: chat.id, bot: botNames.get(chat.home ?? "") ?? "" } : undefined;
+  const next = shown?.label ?? "";
+  const nowSounding = Boolean(workerShown) || panelSounding;
+  if (next === speaking && nowSounding === sounding) return;
+  speaking = next;
+  sounding = nowSounding;
+  showState();
+}
+/** Ends a reading this controller started; a newer one keeps its place. */
+function endReading(controller: AbortController) {
+  if (reading !== controller) return;
+  reading = undefined;
+  workerShown = undefined;
+  showSpeaking();
+}
 /** The worker shows this in Orca's status bar. */
+/** Draws the status bar again, as after a shortcut was changed. */
+export const refreshState = () => showState();
 export function watchState(show: (state: State) => void) {
   onState = show;
   showState();
@@ -190,6 +254,7 @@ export function stopReading() {
   reading?.abort();
   reading = undefined;
   readingFrom = undefined;
+  if (workerShown) (workerShown = undefined), showSpeaking();
   player?.kill();
   player = undefined;
 }
@@ -278,6 +343,16 @@ function botName(chat: Chat): string {
     botNames.set(home, name);
   }
   return botNames.get(home) || chat.title;
+}
+
+/** What the status bar shows while a chat is read: "bot · chat title", or the title alone outside a bot. */
+function chatLabel(chat: Chat): string {
+  const name = botName(chat);
+  const cut = (text: string, max: number) => (max <= 0 ? "" : [...text].length > max ? `${[...text].slice(0, max).join("")}…` : text);
+  // Saved settings are checked again here: a bad value falls back to the default.
+  const size = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? Math.min(64, Math.max(0, Math.round(value))) : fallback);
+  const parts = [name === chat.title ? "" : cut(name, size(prefs?.barBot, BAR_BOT)), cut(chat.title, size(prefs?.barTitle, BAR_TITLE))];
+  return parts.filter(Boolean).join(" · ");
 }
 
 /** Muted in the settings: the bot, or a word in what would be read. */
@@ -398,7 +473,7 @@ async function tick() {
     deps.log(`Speak to Me: reading ${note ? "a note from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
     const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
-    void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), again: () => readAgain(next) });
+    void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
     readingItem = next;
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
@@ -437,7 +512,8 @@ export async function readLatest() {
   }
   if (isReady(latest)) settled.add(latest.id); // finished but not queued yet: it would be read a second time
   readingItem = undefined;
-  void read(latest, { voice: voiceOf(chats.find((c) => c.id === conversationId)) });
+  const chat = chats.find((c) => c.id === conversationId);
+  void read(latest, { voice: voiceOf(chat), label: chat ? chatLabel(chat) : "", chat });
 }
 
 function pieces(text: string): string[] {
@@ -453,7 +529,7 @@ function pieces(text: string): string[] {
   return out;
 }
 
-type ReadOptions = { from?: string; only?: string; source?: ReadingFrom; voice?: string; again?: () => boolean };
+type ReadOptions = { from?: string; only?: string; source?: ReadingFrom; voice?: string; label?: string; chat?: Chat; again?: () => boolean };
 
 async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!deps || !prefs) return;
@@ -473,6 +549,8 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   readingFrom = source;
   const controller = new AbortController();
   reading = controller;
+  workerShown = { label: options.label ?? "", chat: options.chat };
+  showSpeaking();
   const { signal } = controller;
   const { rate, pitch, volume } = prefs;
   const voice = options.voice ?? prefs.voice;
@@ -522,7 +600,7 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
     // Let the player finish what it already has and close; left open, it would wait for more forever.
     await stream?.end().catch(() => {});
   } finally {
-    if (reading === controller) reading = undefined;
+    endReading(controller);
   }
 }
 
@@ -653,7 +731,7 @@ async function readWindows(parts: string[], prosody: { voice: string; rate: stri
     if (heardSome || (error instanceof PlayerError && error.heard)) setProblem((error as Error).message);
     else unread(error as Error);
   } finally {
-    if (reading === controller) reading = undefined;
+    endReading(controller);
   }
 }
 
