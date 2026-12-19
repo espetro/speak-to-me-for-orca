@@ -57,18 +57,29 @@ Windows, Mac, Linux에서 쓸 수 있습니다. Microsoft 온라인 목소리는
 | `Ctrl` 두 번 | 다음 답으로 넘어갑니다 |
 | `Ctrl+Alt+R` | 읽던 것을 멈춥니다. 읽고 있지 않으면 마지막 답을 다시 읽습니다. |
 
-Orca 아래쪽 상태 표시줄에서 상태를 볼 수 있습니다. 누르면 읽기가 켜지고 꺼집니다.
+Mac에서는 마지막 단축키가 `Control+Option+R`이고 나머지는 같습니다. 한글 입력 중에 `Control+M`이 작동하지 않으면 영문 입력으로 바꾼 뒤 다시 누릅니다.
+
+Windows에서는 다른 앱이 앞에 있어도 이 단축키가 작동합니다. 누른 키는 그 앱에도 그대로 전달됩니다. Orca 안에서만 쓰려면 패널의 Shortcuts에서 **Also outside Orca**를 끕니다.
+
+패널이 앞에 있을 때는 `Space`로 재생하거나 일시 정지합니다. `←` `→`로 한 문장씩 옮기고 `Esc`로 끝냅니다.
+
+### 상태 표시줄
+
+Orca 화면 아래쪽 상태 표시줄의 **Speak to Me**에서 읽기 상태를 볼 수 있습니다. 누르면 읽기가 켜지고 꺼집니다.
 
 | 상태 표시줄 | 뜻 |
 | --- | --- |
-| **Speak to Me** | 새 답을 읽는 중 |
-| **Speak to Me off** | 꺼 둠 |
-| **Speak to Me: not set up** | 패널을 한 번 열면 시작됩니다 |
-| **Speak to Me: not read** | 음성 서비스 오류가 재시도 후에도 해결되지 않아 답을 읽지 못했습니다. `Ctrl+Alt+R`을 눌러 다시 들을 수 있습니다. |
+| ▶ **Speak to Me** | 새 답을 읽는 중 |
+| ❚❚ **Speak to Me** | 꺼 둠 |
+| ⓘ **Speak to Me** | 패널을 한 번 열면 시작됩니다 |
+| ⚠ **Speak to Me** | 음성 서비스 오류가 재시도 후에도 해결되지 않아 답을 읽지 못했습니다. `Ctrl+Alt+R`을 눌러 다시 들을 수 있습니다. |
 
-Mac에서는 마지막 단축키가 `Control+Option+R`이고 나머지는 같습니다. Mac에서 한글을 입력하던 중이면 영문으로 바꾼 다음 `Control+M`을 누릅니다.
+답을 읽는 동안에는 **Speak to Me** 왼쪽에 두 가지가 더 나옵니다. 빨간 ■를 누르면 지금 답을 멈추고 다음 답으로 넘어갑니다. 그 옆에는 읽고 있는 봇과 채팅 이름이 나오고, 누르면 그 채팅이 열립니다. 봇 이름과 채팅 제목을 몇 글자까지 보여 줄지는 패널의 Reading에서 정합니다.
 
-패널이 앞에 있을 때는 `Space`로 재생하고 멈춥니다. `←` `→`로 한 문장씩 옮기고 `Esc`로 끝냅니다.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/stm-status-dark.png">
+  <img src="docs/stm-status-light.png" alt="답을 읽는 중인 Orca 상태 표시줄. 멈춤, 읽고 있는 봇과 채팅, Speak to Me 세 곳에 번호를 붙임">
+</picture>
 
 ## 패널
 
@@ -148,13 +159,15 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-reading-dark.png">
-  <img src="docs/stm-reading-light.png" alt="읽을 내용 설정을 하나씩 설명한 그림">
+  <img src="docs/stm-reading-light.png" alt="읽을 내용 설정을 하나씩 설명한 그림. 상태 표시줄의 봇 이름과 채팅 제목 길이 포함">
 </picture>
 
 | 설정 | 설명 |
 | --- | --- |
 | **Read** | 일하는 중의 말까지 들을지, 답만 들을지 |
 | **Highlight each word** | 패널에서 들을 때 단어를 표시합니다. 온라인 목소리만 됩니다. |
+| **Bot name in status bar** | 답을 읽는 동안 상태 표시줄에 봇 이름을 몇 글자까지 보여 줄지. 0이면 안 보입니다. |
+| **Chat title in status bar** | 채팅 제목을 몇 글자까지 보여 줄지. 0이면 안 보입니다. |
 | **Code** | 있다고만 말하기, 전부 읽기, 건너뛰기 |
 | **One-line commands** | 짧은 명령은 읽게 할 수 있습니다. |
 | **Links** | 건너뛰기, 사이트 이름만, 전체 주소 |
@@ -166,7 +179,7 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-quiet-dark.png">
-  <img src="docs/stm-quiet-light.png" alt="읽지 않을 봇과 단어, 단축키 설정을 설명한 그림">
+  <img src="docs/stm-quiet-light.png" alt="읽지 않을 봇과 단어, 단축키, Orca 밖에서도 쓰기 설정을 설명한 그림">
 </picture>
 
 | 설정 | 설명 |
@@ -175,6 +188,7 @@ Orca 1.4.248 이상이 필요합니다. Windows 11, macOS 15, Ubuntu 26.04에서
 | **Replies with** | 이 단어가 든 답은 통째로 읽지 않습니다. |
 | **Lines with** | 이 단어가 든 줄만 빼고 읽습니다. |
 | **Shortcuts** | Orca가 쓰지 않는 키 중에서 고릅니다. |
+| **Also outside Orca** | Windows에서만 있습니다. 다른 앱이 앞에 있어도 단축키가 작동합니다. |
 | **Reset everything to defaults** | 설정을 처음으로 돌립니다. 즐겨찾기, 봇 목소리, 읽지 않기로 한 봇과 답은 남습니다. |
 
 - 읽지 않기로 한 답도 패널에서 직접 들을 수 있습니다.

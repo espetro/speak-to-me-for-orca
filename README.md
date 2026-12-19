@@ -56,9 +56,15 @@ Give a bot its own voice and you can tell whose reply it is without looking.
 | `Ctrl` twice | Skips to the next waiting reply |
 | `Ctrl+Alt+R` | Stops what's playing. If nothing is, reads the latest reply again. |
 
-On Windows, these also work while another app is in front. Turn **Also outside Orca** off in the panel's Shortcuts to keep them inside Orca. They never block the key for the other app.
+On a Mac, the last one is `Control+Option+R`. The others are the same. If `Control+M` does nothing while you type in another language, switch to English input first.
 
-**Speak to Me** in Orca's status bar shows how it's going. Click it to turn reading on or off.
+On Windows, these also work while another app is in front, and the key still reaches that app. To keep them inside Orca, turn off **Also outside Orca** in the panel's Shortcuts.
+
+With the panel in front, `Space` plays or pauses, `←` `→` move a sentence, and `Esc` stops.
+
+### Status bar
+
+**Speak to Me** in Orca's status bar shows the reading status. Click it to turn reading on or off.
 
 | Status bar | What it means |
 | --- | --- |
@@ -67,11 +73,12 @@ On Windows, these also work while another app is in front. Turn **Also outside O
 | ⓘ **Speak to Me** | Open the panel once to start |
 | ⚠ **Speak to Me** | The voice service failed, even after another try. Press `Ctrl+Alt+R` to hear the reply. |
 
-While a reply is read, two more show up in front of it: a red ■ that stops this reply and goes on to the next one, and the bot and chat it comes from. Click the name to open that chat. How many letters of each to show is set in the panel's Reading section.
+While a reply is being read, two more items appear to the left of **Speak to Me**: a red ■ that stops this reply and goes on to the next one, and the bot and chat it comes from. Click the name to open that chat. The panel's Reading section sets how many characters of each name to show.
 
-On a Mac, the last one is `Control+Option+R`. The others are the same. If `Control+M` does nothing while you type in another language, switch to English input first.
-
-With the panel in front, `Space` plays or pauses, `←` `→` move a sentence, and `Esc` stops.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/stm-status-dark.png">
+  <img src="docs/stm-status-light.png" alt="Orca's status bar while a reply is read, with three numbered parts: stop, the bot and chat being read, and Speak to Me">
+</picture>
 
 ## The panel
 
@@ -142,14 +149,14 @@ If your usual voice is offline but a bot has an online one, that bot's replies g
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-reading-dark.png">
-  <img src="docs/stm-reading-light.png" alt="Reading settings with each one explained: notes or answers, word highlight, code, one-line commands, links, file paths, IDs, and tables">
+  <img src="docs/stm-reading-light.png" alt="Reading settings with each one explained: notes or answers, word highlight, bot name and chat title in the status bar, code, one-line commands, links, file paths, IDs, and tables">
 </picture>
 
 ### What stays quiet, and shortcuts
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-quiet-dark.png">
-  <img src="docs/stm-quiet-light.png" alt="Settings with each one explained: bots, replies with, lines with, shortcuts, and reset">
+  <img src="docs/stm-quiet-light.png" alt="Settings with each one explained: bots, replies with, lines with, shortcuts, also outside Orca, and reset">
 </picture>
 
 - **Replies with** keeps the whole reply quiet. **Lines with** leaves out just that line and reads the rest.
