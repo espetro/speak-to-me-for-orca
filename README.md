@@ -147,6 +147,8 @@ Offline voices are marked **On this computer (offline)** in the voice list. On a
 
 If your usual voice is offline but a bot has an online one, that bot's replies go to Microsoft.
 
+**Several sessions at once.** When replies wait in line, the status bar adds their count to the chat being read (`charly · fix-logging +2`) and its tooltip names the next ones; the panel's replies view shows an "Up next" line. A question an agent is waiting on jumps ahead of older answers, since the session is parked until you answer. A reply that waited over a minute and a half says so ("From charly, three minutes ago"). Questions are read a touch higher and notes a touch faster than answers, so you can tell them apart without looking. With **Log voice timings** on (in Reading settings), each reply writes one timing line to the plugin log — how long the first audio took, how long synthesis took per piece, and the total — enough to compare voices or TTS servers; it is off unless turned on, and the log itself is Orca's own.
+
 **Server voices.** In the voice settings you can point Speak to Me at any OpenAI-compatible TTS server — a local one like [audio.cpp](https://github.com/0xShug0/audio.cpp) or openedai-speech, or a hosted one like OpenAI's own API. Set the address, an optional API key, and a voice or model; the voice joins the list as `api:<voice>` under **Your TTS server**, and the Test button plays a sentence so you can check the setup in one click. The speed setting is sent as OpenAI `speed` (0.25–4). Text read in a server voice goes to that server only — a server voice never falls back to Microsoft, and online voices never fall back onto your server.
 
 ### What gets read

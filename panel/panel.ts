@@ -53,6 +53,8 @@ const defaults = {
   favourites: [] as string[],
   /** The OpenAI-compatible TTS server behind "api:" voices; an empty url turns it off. */
   apiTts: { url: "", key: "", model: "", voice: "" },
+  /** One timing line per reply in the plugin log. */
+  metrics: false,
 };
 /** The voice's own speed, pitch and loudness. */
 const NEUTRAL = { rate: 0, pitch: 0, volume: 0 };
@@ -666,7 +668,7 @@ async function pulse() {
   pulsing = true;
   pulseAgain = false;
   try {
-    const { conversationId, fingerprint, how, muted, bot } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string | null }>("pulse", {
+    const { conversationId, fingerprint, how, muted, bot, waiting } = await request<{ conversationId: string | null; fingerprint: string; how: string; muted?: boolean; bot?: string | null; waiting?: string[] }>("pulse", {
       conversationId: CURRENT,
       // The worker reads aloud by itself while no panel is on screen, with these settings.
       visible: !document.hidden,
@@ -686,12 +688,16 @@ async function pulse() {
         botVoices: settings.botVoices,
         ...(settings.lang ? { lang: settings.lang } : {}),
         apiTts: settings.apiTts,
+        metrics: settings.metrics,
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
         volume: signed(settings.volume, "%"),
       },
     });
     if (typeof muted === "boolean") $<HTMLInputElement>("autoRead").checked = !muted;
+    const upnext = $("upnext");
+    upnext.hidden = !waiting?.length;
+    upnext.textContent = waiting?.length ? `Up next: ${waiting.join("; ")}` : "";
     shownBot = bot ?? undefined;
     if (switchShows !== playerBot()) renderVoiceSwitch();
     if (how !== shownHow) {
@@ -817,6 +823,7 @@ function renderSettings() {
     paint(key, settings[key]);
   }
   $<HTMLInputElement>("wordHighlight").checked = settings.wordHighlight;
+  $<HTMLInputElement>("metrics").checked = settings.metrics;
   $<HTMLSelectElement>("notes").value = settings.notes ? "notes" : "answer";
   $<HTMLInputElement>("barBot").value = String(settings.barBot);
   $<HTMLInputElement>("barTitle").value = String(settings.barTitle);
@@ -881,6 +888,7 @@ $<HTMLInputElement>("autoRead").addEventListener("change", (e) => {
   request("setMuted", { muted: !(e.target as HTMLInputElement).checked }).catch((error) => setStatus(errorText(error), true));
 });
 $<HTMLInputElement>("wordHighlight").addEventListener("change", (e) => setSettings({ wordHighlight: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>("metrics").addEventListener("change", (e) => setSettings({ metrics: (e.target as HTMLInputElement).checked }));
 for (const key of ["barBot", "barTitle"] as const) {
   $<HTMLInputElement>(key).addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;

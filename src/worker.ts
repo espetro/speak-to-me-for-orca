@@ -253,7 +253,7 @@ const activate: Activate = (orca) => {
   orca.panels.handle("pulse", async (input) => {
     const { visible = true, prefs, playing } = (input ?? {}) as { visible?: boolean; prefs?: bg.Prefs; playing?: bg.Playing };
     bg.panelPulse(visible, prefs, playing);
-    return { ...(await pulse(input)), muted: bg.isMuted() };
+    return { ...(await pulse(input)), muted: bg.isMuted(), waiting: bg.waitingUp() };
   });
   bg.start({
     chats: () => chat.conversations(),
@@ -313,7 +313,7 @@ const activate: Activate = (orca) => {
   });
   // The status bar item shows on/off; having one also keeps this worker running, so replies are read
   // after a restart and Orca does not stop it when idle.
-  bg.watchState(({ muted, ready, problem, speaking, sounding }) => {
+  bg.watchState(({ muted, ready, problem, speaking, sounding, waiting, waitingCount }) => {
     // The keys in use now, as the person set them in the panel; none set, none named.
     let keys: Record<string, string> = {};
     try {
@@ -323,8 +323,12 @@ const activate: Activate = (orca) => {
     }
     const hint = (command: "toggleAutoRead" | "skip") => (keys[command] ? ` (${label(keys[command], process.platform)})` : "");
     const named = fit(speaking, TEXT_MAX);
+    // With several sessions talking at once the depth says how much is still waiting, and the tooltip
+    // names what is next, so nothing arrives out of nowhere.
+    const depth = waitingCount > 0 ? ` +${waitingCount}` : "";
+    const nextUp = waiting.length ? ` Next: ${waiting.join("; ")}.` : "";
     void orca.host
-      .call("statusBar.update", named ? { id: "reading", visible: true, text: named, tone: "warning", tooltip: fit(`Reading ${named}. Click to open the chat.`, TIP_MAX) } : { id: "reading", visible: false })
+      .call("statusBar.update", named ? { id: "reading", visible: true, text: `${named}${depth}`, tone: "warning", tooltip: fit(`Reading ${named}. Click to open the chat.${nextUp}`, TIP_MAX) } : { id: "reading", visible: false })
       .catch(() => {});
     // Shown while a reply sounds, whether or not its chat has a name to show.
     void orca.host

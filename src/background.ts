@@ -24,6 +24,8 @@ export type Prefs = {
   notes?: boolean;
   /** The TTS server the "api:" voices speak with, set in the panel. */
   apiTts?: ServerConfig;
+  /** Log one timing line per reply (first audio, synthesis per piece, total). Off unless turned on. */
+  metrics?: boolean;
   rules: SpeechRules;
   /** Folder names of bots that are not read aloud. */
   mutedBots?: string[];
@@ -169,9 +171,17 @@ function heard(id: string) {
   for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === id && !queue[i].interrupt) queue.splice(i, 1);
 }
 
+/** What waits to be read, fullest first: bot and chat title, for the panel's up-next line. */
+export const waitingUp = () =>
+  queue.slice(0, 5).map((q) => {
+    const bot = botNames.get(q.chat.home ?? "")?.name ?? "";
+    const kind = q.interrupt ? " (a question)" : q.note ? " (a note)" : "";
+    return `${bot && bot !== q.chat.title ? `${bot} · ` : ""}${q.chat.title}${kind}`;
+  });
+
 /** `ready` is false until the panel has been opened once: it holds the voice and the other settings. */
 /** `speaking` names the chat being read aloud now ("bot · chat title"), empty in silence. */
-export type State = { muted: boolean; ready: boolean; problem: string; speaking: string; sounding: boolean };
+export type State = { muted: boolean; ready: boolean; problem: string; speaking: string; sounding: boolean; waiting: string[]; waitingCount: number };
 let onState: ((state: State) => void) | undefined;
 /** A reply this worker reads aloud now (not a spoken note), with its chat's name for the status bar. */
 let workerShown: { label: string; chat?: Chat } | undefined;
@@ -180,7 +190,25 @@ let sounding = false;
 /** The chat being read aloud now, for the status bar item that opens it. */
 let speakingChat: { id: string; bot: string } | undefined;
 export const readingChat = () => speakingChat;
-const showState = () => onState?.({ muted, ready: prefs !== undefined, problem, speaking, sounding });
+const showState = () =>
+  onState?.({
+    muted,
+    ready: prefs !== undefined,
+    problem,
+    speaking,
+    sounding,
+    // The panel and the status bar show what is next: up to three waiting items, and how many there are in all.
+    waiting: queue.slice(0, 3).map((q) => chatLabel(q.chat) || q.chat.title),
+    waitingCount: queue.length,
+  });
+/** The last waiting list the state carried: the worker is only told when it changes. */
+let waitingSig = "";
+function showWaiting() {
+  const sig = queue.map((q) => q.chat.id + (q.note ? "n" : q.interrupt ? "q" : "")).join(",");
+  if (sig === waitingSig) return;
+  waitingSig = sig;
+  showState();
+}
 /** The worker's own reply first, else what the panel plays; the stop button shows while either sounds. */
 function showSpeaking() {
   const shown = workerShown ?? (panelSounding ? panelShown : undefined);
@@ -471,11 +499,15 @@ async function tick() {
         queue.push({ reply: r, chat, at: Date.now(), since: Date.now() });
       }
     }
+    showWaiting();
     if (reading || panelPlaying() || !queue.length) return;
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
     for (let i = queue.length - 1; i >= 0; i--) if (unwanted(queue[i])) queue.splice(i, 1);
-    const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
+    // Questions jump the queue: the agent is parked waiting on the person, so its interrupt is read
+    // before older answers; everything else keeps first-in-first-out order.
+    const readyToRead = (q: Queued) => (retryAt.get(q.chat.id) ?? 0) <= Date.now();
+    const next = queue.find((q) => q.interrupt && readyToRead(q)) ?? queue.find(readyToRead);
     if (!next || (!(next.note || next.interrupt) && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;
     const { reply: queued, chat, note, interrupt } = next;
@@ -510,12 +542,16 @@ async function tick() {
     remove();
     // Asked again: the bot or a word may have been muted during the lookups.
     if (wroteAgain || unwanted({ ...next, reply })) return;
-    // Replies from a chat other than the one on screen say whose they are first.
-    const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
+    // Replies from a chat other than the one on screen say whose they are first, and how long they
+    // waited when it has been a while: with several sessions running, "From charly, three minutes ago"
+    // is what ties the voice back to the agent.
+    const waited = Date.now() - next.since;
+    const ago = waited >= 90_000 ? `, ${timeAgo(waited)}` : "";
+    const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}${ago}. `;
     deps.log(`Speak to Me: reading ${note ? "a note from " : interrupt ? "a question from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
     const only = note ?? interrupt ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? false) ? reply.answer : undefined);
-    void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
+    void read(reply, { from, only, tone: interrupt ? "question" : note ? "note" : undefined, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
     readingItem = next;
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
@@ -524,6 +560,20 @@ async function tick() {
   } finally {
     ticking = false;
   }
+}
+
+/** Adds to a signed prosody value ("+10%", "-2Hz"), keeping its sign and unit. */
+function shifted(value: string, delta: number, unit: string): string {
+  const sum = (Number(String(value).replace(/[^0-9.+-]/g, "")) || 0) + delta;
+  return `${sum >= 0 ? "+" : ""}${sum}${unit}`;
+}
+
+/** "a minute ago", "three minutes ago", hours past sixty: for the spoken intro of a waiting reply. */
+function timeAgo(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return m <= 1 ? "a minute ago" : `${m} minutes ago`;
+  const h = Math.round(m / 60);
+  return h <= 1 ? "an hour ago" : `${h} hours ago`;
 }
 
 /** The voice service failed before a word was heard: the reply waits and is tried again. False when it was tried enough. */
@@ -571,7 +621,7 @@ function pieces(text: string): string[] {
   return out;
 }
 
-type ReadOptions = { from?: string; only?: string; source?: ReadingFrom; voice?: string; label?: string; chat?: Chat; again?: () => boolean };
+type ReadOptions = { from?: string; only?: string; tone?: "question" | "note"; source?: ReadingFrom; voice?: string; label?: string; chat?: Chat; again?: () => boolean };
 
 async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!deps || !prefs) return;
@@ -599,13 +649,30 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
   // The language overrides the global voice's language; a bot's own voice keeps its own.
-  const prosody = { voice, rate, pitch, volume, lang: voice === prefs.voice ? lang : undefined, server: prefs.apiTts };
+  // Questions rise a little in pitch, notes run a little faster: with several sessions read one after
+  // another, the delivery itself says what kind of thing is being read before the words land.
+  const prosody = {
+    voice,
+    rate: options.tone === "note" ? shifted(rate, 15, "%") : rate,
+    pitch: options.tone === "question" ? shifted(pitch, 15, "Hz") : pitch,
+    volume,
+    lang: voice === prefs.voice ? lang : undefined,
+    server: prefs.apiTts,
+  };
+  // One timing line per reply, only when the panel asked for it: enough to tell a voice that cannot
+  // keep up from one that can, without growing the log for everyone else.
+  const t0 = Date.now();
+  const synthMs: number[] = [];
+  let firstAudioMs = 0;
   const make = async (t: string) => {
+    const started = Date.now();
     try {
       return await deps!.synth(t, prosody);
     } catch {
       if (signal.aborted) throw new Error("cancelled");
       return deps!.synth(t, prosody); // one retry
+    } finally {
+      synthMs.push(Date.now() - started);
     }
   };
   const made: Promise<Awaited<ReturnType<typeof make>>>[] = [];
@@ -626,10 +693,15 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
       // whole reply, so no player starts between pieces.
       format ??= clip.format ?? "mp3";
       stream ??= createPlayer(format, signal);
+      if (!firstAudioMs) firstAudioMs = Date.now() - t0;
       stream.write(format === "mp3" ? trimmed(clip) : Buffer.from(clip.audio));
     }
     await stream?.end();
     if (!signal.aborted) setProblem("");
+    if (prefs.metrics && !signal.aborted && synthMs.length) {
+      const avg = Math.round(synthMs.reduce((a, b) => a + b, 0) / synthMs.length);
+      deps.log(`Speak to Me: read ${reply.id}: ${parts.length} piece(s), first audio in ${firstAudioMs} ms, synthesis avg ${avg} ms (max ${Math.max(...synthMs)}), read in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    }
   } catch (error) {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
     // The bot's own voice may be gone; nothing was heard yet, so the usual one reads it — but an

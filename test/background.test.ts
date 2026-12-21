@@ -459,16 +459,20 @@ async function oneChat(id: string, now: number, work: (chat: {
   run: (seconds: number) => Promise<void>;
   answer: (id: string | Reply) => void;
   ask: () => void;
-  voice: (next: "works" | "fails" | "plays garbage") => void;
+  voice: (next: "works" | "fails" | "plays garbage" | "silence") => void;
   spoken: string[];
-  state: () => { muted: boolean; ready: boolean; problem: string };
-}) => Promise<void>) {
+  prosodies: { pitch: string; rate: string }[];
+  logs: string[];
+  state: () => { muted: boolean; ready: boolean; problem: string; waiting?: string[]; waitingCount?: number };
+}) => Promise<void>, overrides: Record<string, unknown> = {}) {
   mock.timers.enable({ apis: ["setInterval", "Date"], now });
   let revision = 1;
   let asked = 1;
   let replies: Reply[] = [];
   let voice = "works";
   const spoken: string[] = [];
+  const prosodies: { pitch: string; rate: string }[] = [];
+  const logs: string[] = [];
   let state = { muted: false, ready: false, problem: "" };
   background.watchState((next) => (state = next));
   background.start({
@@ -479,14 +483,16 @@ async function oneChat(id: string, now: number, work: (chat: {
     pulse: async () => ({ conversationId: `chat:${id}`, fingerprint: "" }),
     replies: async () => replies,
     speak: () => new Promise(() => {}),
-    synth: (text) => {
+    synth: (text, prosody) => {
       spoken.push(text);
+      prosodies.push({ pitch: prosody.pitch, rate: prosody.rate });
       if (voice === "fails") return Promise.reject(new Error("the voice service did not answer"));
+      if (voice === "silence") return Promise.resolve({ audio: silentWav(), boundaries: [], format: "wav" as const });
       return voice === "works" ? new Promise(() => {}) : Promise.resolve({ audio: new Uint8Array([1, 2, 3]), boundaries: [] });
     },
-    log: () => {},
+    log: (message) => void logs.push(message),
   });
-  background.panelPulse(false, prefs);
+  background.panelPulse(false, Object.assign({}, prefs, overrides) as never);
   try {
     await work({
       run: async (seconds) => {
@@ -503,6 +509,8 @@ async function oneChat(id: string, now: number, work: (chat: {
       ask: () => ((asked = Date.now()), revision++),
       voice: (next) => void (voice = next),
       spoken,
+      prosodies,
+      logs,
       state: () => state,
     });
   } finally {
@@ -718,7 +726,7 @@ test("muted words stay muted in every script, and only whole words match", async
 });
 
 test("the language setting reaches the global voice but not a bot's own voice", async () => {
-  mock.timers.enable({ apis: ["setInterval", "Date"], now: 30_000_000 });
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 40_000_000 });
   const run = async (seconds: number) => {
     for (let i = 0; i < seconds; i++) {
       mock.timers.tick(1_000);
@@ -810,3 +818,173 @@ test("a question survives the panel finishing the reply it belongs to", () =>
     assert.equal(spoken.filter((s) => s.includes("Does this look right")).length, 1);
     assert.equal(spoken.filter((s) => s.includes("Here is the plan")).length, 0);
   }));
+
+/** A small valid WAV afplay accepts: 24 kHz, 16-bit mono, 60 ms of silence. */
+function silentWav(): Uint8Array {
+  const samples = 1440;
+  const data = samples * 2;
+  const wav = Buffer.alloc(44 + data);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + data, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // mono
+  wav.writeUInt32LE(24_000, 24);
+  wav.writeUInt32LE(48_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(data, 40);
+  return wav;
+}
+
+test("a question jumps ahead of answers that have waited longer, and the waiting list knows it", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 40_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = 1;
+  const asked: Record<string, number> = { PX: 1, RX: 1 };
+  const replies: Record<string, Reply[]> = { PX: [], RX: [] };
+  const spoken: string[] = [];
+  const states: { waiting: string[]; waitingCount: number }[] = [];
+  background.watchState((next) => states.push({ waiting: next.waiting, waitingCount: next.waitingCount }));
+  background.start({
+    chats: async () => ["PX", "RX"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map([["PX", String(revision)], ["RX", String(revision)]]),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async (id) => asked[id],
+    pulse: async () => ({ conversationId: "chat:PX", fingerprint: "" }),
+    replies: async () => replies.PX,
+    speak: () => new Promise(() => {}),
+    synth: (text) => {
+      spoken.push(text);
+      return new Promise(() => {});
+    },
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    // P's answer is read first and hangs; R's answer waits behind it.
+    replies.PX = [reply("PX", "1")];
+    revision++;
+    await run(5);
+    replies.RX = [reply("RX", "1")];
+    revision++;
+    await run(3);
+    // The same reply in R gains a question the agent is parked on.
+    replies.RX = [{ ...reply("RX", "1"), interrupts: ["Continue?"] } as Reply];
+    revision++;
+    await run(2);
+    background.stopReading();
+    await run(3);
+    const first = spoken.findIndex((t) => t.includes("Answer in PX"));
+    const question = spoken.findIndex((t) => t.includes("Continue?"));
+    const answerR = spoken.findIndex((t) => t.includes("Answer in RX"));
+    assert.ok(first >= 0 && question > first, `question after P's read stops: ${JSON.stringify(spoken)}`);
+    assert.ok(answerR === -1 || question < answerR, "the question jumps ahead of the older waiting answer");
+    // While P was read and R waited, the state said what was next.
+    assert.ok(states.some((s) => s.waitingCount > 0 && s.waiting.some((w) => w.includes("RX"))), "the waiting list named RX");
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("a reply that waited long is introduced with its age", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 42_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = 1;
+  const replies: Record<string, Reply[]> = { PA: [], RA: [] };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => ["PA", "RA"].map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map([["PA", String(revision)], ["RA", String(revision)]]),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:PA", fingerprint: "" }),
+    replies: async () => replies.PA,
+    speak: () => new Promise(() => {}),
+    synth: (text) => {
+      spoken.push(text);
+      return new Promise(() => {});
+    },
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    replies.PA = [reply("PA", "1")];
+    revision++;
+    await run(5);
+    // R's answer waits behind P's hanging read for over ninety seconds.
+    replies.RA = [reply("RA", "1")];
+    revision++;
+    await run(95);
+    background.stopReading();
+    await run(3);
+    const aged = spoken.find((t) => t.includes("Answer in RA"));
+    assert.ok(aged, "R was read");
+    assert.match(aged, /^From RA, \d+ minutes ago\. /, `the intro carries the wait: ${aged}`);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("questions rise in pitch and notes run faster", async () => {
+  await oneChat("QT", 44_000_000, async ({ run, answer, spoken, prosodies }) => {
+    await run(2);
+    answer({ ...reply("QT", "1"), interrupts: ["Continue?"], answer: "Working on it." } as Reply);
+    await run(4);
+    const qi = spoken.findIndex((t) => t.includes("Continue?"));
+    assert.ok(qi >= 0, `the question was read: ${JSON.stringify(spoken)}`);
+    assert.equal(prosodies[qi].pitch, "+15Hz");
+    // The answer follows once the question is stopped, at the person's own pitch.
+    background.stopReading();
+    await run(3);
+    const ai = spoken.findIndex((t) => t.includes("Working on it"));
+    assert.ok(ai >= 0, `the answer was read: ${JSON.stringify(spoken)}`);
+    assert.equal(prosodies[ai].pitch, "+0Hz", "answers keep the person's pitch");
+    // A mid-work note runs faster than the answer rate.
+    background.stopReading();
+    answer({ ...reply("QT", "2"), ready: false, done: false, idle: false, notes: ["halfway there"], answer: "" } as unknown as Reply);
+    await run(4);
+    const ni = spoken.findIndex((t) => t.includes("halfway there"));
+    assert.ok(ni >= 0, `the note was read: ${JSON.stringify(spoken)}`);
+    assert.equal(prosodies[ni].rate, "+15%");
+  });
+});
+
+test("voice timings are logged once per reply, only when the setting is on", { skip: process.platform !== "darwin" }, async () => {
+  // afplay is a real process and needs real time even for silence, so the fake clock is ticked
+  // in a loop bounded by the real one instead of a fixed number of seconds.
+  await oneChat("MT", 46_000_000, async ({ run, answer, voice, logs }) => {
+    voice("silence");
+    await run(2);
+    answer("1");
+    const t0 = performance.now(); // not mocked: afplay is real even when the clock is not
+    while (!logs.some((l) => l.includes("piece(s)")) && performance.now() - t0 < 10_000) await run(1);
+    const line = logs.find((l) => l.includes("piece(s)"));
+    assert.ok(line, `a timing line was logged: ${JSON.stringify(logs)}`);
+    assert.match(line, /first audio in \d+ ms/);
+    assert.match(line, /synthesis avg \d+ ms/);
+  }, { metrics: true });
+  await oneChat("MU", 48_000_000, async ({ run, answer, voice, logs }) => {
+    voice("silence");
+    await run(2);
+    answer("1");
+    await run(6);
+    assert.equal(logs.filter((l) => l.includes("piece(s)")).length, 0, "nothing is logged unless asked");
+  });
+});
