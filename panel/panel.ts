@@ -39,7 +39,7 @@ const defaults = {
   volume: 0,
   wordHighlight: true,
   autoRead: true,
-  notes: true,
+  notes: false,
   rules: { ...defaultRules } as SpeechRules,
   /** Bots (by folder name) and words that are not read aloud. */
   mutedBots: [] as string[],

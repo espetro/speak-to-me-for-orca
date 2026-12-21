@@ -14,7 +14,7 @@ const reply = (chat: string, id: string): Reply => ({
   answer: `Answer in ${chat}.`, full: `Answer in ${chat}.`, done: true, idle: true, ready: true,
 } as Reply);
 
-const prefs = { autoRead: true, wanted: "current", include: "answer", rules: {}, voice: "en-US-AvaNeural", rate: "+0%", pitch: "+0Hz", volume: "+0%" } as never;
+const prefs = { autoRead: true, wanted: "current", include: "answer", notes: true, rules: {}, voice: "en-US-AvaNeural", rate: "+0%", pitch: "+0Hz", volume: "+0%" } as never;
 
 test("only a new message in the chat being read stops the reading", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
@@ -457,7 +457,7 @@ test("a bot's replies are read in its own voice, and nothing is said when only l
 /** One chat whose reply, questions and voice service the test controls. */
 async function oneChat(id: string, now: number, work: (chat: {
   run: (seconds: number) => Promise<void>;
-  answer: (id: string) => void;
+  answer: (id: string | Reply) => void;
   ask: () => void;
   voice: (next: "works" | "fails" | "plays garbage") => void;
   spoken: string[];
@@ -495,7 +495,11 @@ async function oneChat(id: string, now: number, work: (chat: {
           for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
         }
       },
-      answer: (n) => ((replies = [...replies, reply(id, n)]), revision++),
+      answer: (n) => {
+        const next = typeof n === "string" ? reply(id, n) : n;
+        replies = [...replies.filter((r) => r.id !== next.id), next];
+        revision++;
+      },
       ask: () => ((asked = Date.now()), revision++),
       voice: (next) => void (voice = next),
       spoken,
@@ -758,3 +762,51 @@ test("the language setting reaches the global voice but not a bot's own voice", 
     mock.timers.reset();
   }
 });
+
+test("a question the agent asks is read once, even with notes off", () =>
+  oneChat("Q2", 16_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    const asking = { ...reply("Q2", "1"), done: false, ready: false, idle: false, answer: "", full: "", interrupts: ["Which approach should I take?"] } as Reply;
+    answer(asking);
+    await run(8);
+    assert.equal(spoken.filter((s) => s.includes("Which approach")).length, 1);
+    // The same question seen again on a later revision is not read twice.
+    answer(asking);
+    await run(8);
+    assert.equal(spoken.filter((s) => s.includes("Which approach")).length, 1);
+    // Once the agent finishes, its answer is read as usual.
+    background.stopReading();
+    answer({ ...reply("Q2", "2"), answer: "The answer is blue.", full: "The answer is blue." } as Reply);
+    await run(8);
+    assert.ok(spoken.some((s) => s.includes("The answer is blue")));
+  }));
+
+test("a question waiting in the queue survives its answer becoming ready", () =>
+  oneChat("QA", 31_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    // The question arrives first, then the finished answer before the question's turn came.
+    answer({ ...reply("QA", "1"), done: false, ready: false, idle: false, answer: "", full: "", interrupts: ["Which approach should I take?"] } as Reply);
+    await run(1);
+    answer({ ...reply("QA", "1"), answer: "I will wait for you.", full: "I will wait for you.", interrupts: ["Which approach should I take?"] } as Reply);
+    await run(9);
+    assert.equal(spoken.filter((s) => s.includes("Which approach")).length, 1);
+    background.stopReading(); // the mock speech never ends; let the answer's turn come
+    await run(4);
+    assert.ok(spoken.some((s) => s.includes("I will wait for you")));
+  }));
+
+test("a question survives the panel finishing the reply it belongs to", () =>
+  oneChat("QB", 32_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QB", "1"), answer: "Here is the plan.", full: "Here is the plan.", interrupts: ["Does this look right?"] } as Reply);
+    await run(2);
+    // The person plays the reply in the panel and it ends before the question's turn.
+    background.panelPlays("chat:QB:1", true, true, "chat:QB");
+    background.stopReading();
+    for (let i = 0; i < 4; i++) background.panelPulse(true, undefined), await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Does this look right")).length, 1);
+    assert.equal(spoken.filter((s) => s.includes("Here is the plan")).length, 0);
+  }));

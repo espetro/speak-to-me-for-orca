@@ -78,10 +78,29 @@ export async function conversations(limit = 40): Promise<ChatConversation[]> {
 }
 
 type Payload = {
-  body?: { kind?: string; role?: string; state?: string; blocks?: { type?: string; text?: string }[]; from?: unknown };
+  body?: {
+    kind?: string;
+    role?: string;
+    state?: string;
+    blocks?: { type?: string; text?: string }[];
+    from?: unknown;
+    question?: string;
+    questions?: { question?: string }[];
+  };
   turnScope?: { turnItemId?: string };
   observedAt?: number;
 };
+
+/** What a `question` item asks, as one line per question; empty for malformed payloads. */
+export function questionText(payload: Payload | undefined): string {
+  const list = payload?.body?.questions;
+  const questions = (Array.isArray(list) ? list : [])
+    .map((q) => (typeof q?.question === "string" ? q.question.trim() : ""))
+    .filter((q): q is string => !!q);
+  if (questions.length) return questions.join("\n");
+  const single = payload?.body?.question;
+  return typeof single === "string" ? single.trim() : "";
+}
 
 const textOf = (payload: Payload | undefined) =>
   (payload?.body?.blocks ?? []).flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n");
@@ -99,31 +118,34 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
             CASE WHEN kind IN ('tool-call', 'diff') THEN NULL ELSE payload_json END AS payload_json
        FROM journal_items
       WHERE session_id = ? AND epoch = ? AND hidden = 0 AND root = 1
-        AND (kind IN ('turn', 'tool-call', 'diff') OR (kind = 'message' AND message_role IN ('user', 'assistant')))
+        AND (kind IN ('turn', 'tool-call', 'diff', 'question') OR (kind = 'message' AND message_role IN ('user', 'assistant')))
       ORDER BY sequence DESC, sequence_index DESC, ordinal DESC
       LIMIT 3000`,
     [sessionId, epoch],
   );
   rows.reverse();
 
-  type Draft = { id: string; at: number; prompt: string; fromAgent: boolean; steps: Step[]; turnState?: string };
+  type Draft = { id: string; at: number; prompt: string; fromAgent: boolean; steps: Step[]; turnState?: string; interrupts: string[] };
   const drafts: Draft[] = [];
   let draft: Draft | undefined;
   for (const row of rows) {
     const payload = parse<Payload>(row.payload_json);
     if (row.kind === "message" && row.message_role === "user") {
       const fromAgent = payload?.body?.from != null;
-      draft = { id: String(row.item_id), at: payload?.observedAt ?? 0, prompt: oneLine(textOf(payload)), fromAgent, steps: [] };
+      draft = { id: String(row.item_id), at: payload?.observedAt ?? 0, prompt: oneLine(textOf(payload)), fromAgent, steps: [], interrupts: [] };
       drafts.push(draft);
       continue;
     }
     if (!draft) {
       // The window starts mid-turn: keep its replies under an unnamed prompt.
-      draft = { id: `${sessionId}:head`, at: payload?.observedAt ?? 0, prompt: "", fromAgent: false, steps: [] };
+      draft = { id: `${sessionId}:head`, at: payload?.observedAt ?? 0, prompt: "", fromAgent: false, steps: [], interrupts: [] };
       drafts.push(draft);
     }
     if (row.kind === "turn") draft.turnState = payload?.body?.state ?? String(row.lifecycle_state ?? "");
-    else if (row.kind === "message" && Number(row.assistant_prose) === 1) draft.steps.push({ kind: "text", text: textOf(payload) });
+    else if (row.kind === "question") {
+      const asked = questionText(payload);
+      if (asked) draft.interrupts.push(asked);
+    } else if (row.kind === "message" && Number(row.assistant_prose) === 1) draft.steps.push({ kind: "text", text: textOf(payload) });
     else if (row.kind === "tool-call" || row.kind === "diff") draft.steps.push({ kind: "tool" });
   }
 
@@ -133,7 +155,8 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
   const newestTurn = rows.findLast((r) => r.kind === "turn");
   const idle = newestTurn ? (parse<Payload>(newestTurn.payload_json)?.body?.state ?? String(newestTurn.lifecycle_state ?? "")) !== "running" : true;
   return drafts
-    .filter((d) => d.steps.some((s) => s.kind === "text"))
+    // A turn that is only a question still has something the person must answer.
+    .filter((d) => d.steps.some((s) => s.kind === "text") || d.interrupts.length)
     .slice(-limit)
     .map((d, i, all) => {
       const { answer, full } = summarize(d.steps);
@@ -146,7 +169,7 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
       // Notes written while working: text that a tool call came after, so it won't grow any more.
       const lastTool = d.steps.findLastIndex((s) => s.kind === "tool");
       const notes = d.steps.slice(0, Math.max(0, lastTool)).flatMap((s) => (s.kind === "text" && s.text.trim() ? [s.text.trim()] : []));
-      return { id: `chat:${sessionId}:${d.id}`, conversationId: `chat:${sessionId}`, at: d.at, prompt: d.prompt, fromAgent: d.fromAgent, answer, full, done, idle, ready, notes };
+      return { id: `chat:${sessionId}:${d.id}`, conversationId: `chat:${sessionId}`, at: d.at, prompt: d.prompt, fromAgent: d.fromAgent, answer, full, done, idle, ready, notes, interrupts: d.interrupts.length ? d.interrupts : undefined };
     })
     .filter((r) => !isSilent(r.answer));
 }

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Offline voices on every platform: macOS `say` (always installed), `espeak-ng`/`espeak` and `flite` when on PATH, `pocket-tts` and `sherpa-onnx` models when present, a custom engine via `SPEAK_TO_ME_TTS_CMD`/`TTS_CMD`, alongside the existing Windows SAPI voices. They appear in the same voice list under "On this computer (offline)" and never send text anywhere.
+- Reading is quieter by default: mid-turn notes are off unless "Notes too" is picked, and questions an agent asks are now read aloud once even after its reply was.
 - A **Language** setting for online voices (detect from the voice, or pick a locale); it fixes `xml:lang`, which was always `en-US`.
 - Playback is a module (`src/player.ts`) behind one interface: pipe player on Windows/Linux, file player on macOS, fixtures for tests.
 - Fixes: `node:sqlite` is probed before use and locked reads are retried; bot names refresh after a minute instead of caching forever; `settled`/`introduced`/`notesQueued` are capped; mute words match on word boundaries and ignore entries under three letters; offline engine calls have timeouts.

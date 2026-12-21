@@ -20,7 +20,7 @@ export type Prefs = {
   /** "current", or the id of the conversation picked in the panel. */
   wanted: string;
   include: "answer" | "full";
-  /** Read the agent's notes as it writes them, before the answer. On unless turned off. */
+  /** Read the agent's notes as it writes them, before the answer. Off unless turned on: answers and questions are enough for most. */
   notes?: boolean;
   rules: SpeechRules;
   /** Folder names of bots that are not read aloud. */
@@ -164,7 +164,7 @@ export const panelPlaying = () => panelSounding && Date.now() - panelPulsed < PA
 /** The person played this reply, so it is not read again by itself. */
 function heard(id: string) {
   settled.add(id);
-  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === id) queue.splice(i, 1);
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].reply.id === id && !queue[i].interrupt) queue.splice(i, 1);
 }
 
 /** `ready` is false until the panel has been opened once: it holds the voice and the other settings. */
@@ -299,6 +299,8 @@ type Queued = {
   /** When it was finished: a message the person writes after this makes it old news. */
   since: number;
   note?: string;
+  /** A question the agent is waiting on: read once, even after the reply itself was. */
+  interrupt?: string;
   asked?: number;
   /** How often the voice service failed on it. */
   failed?: number;
@@ -314,6 +316,8 @@ const RETRY_MS = 3_000;
 const VOICE_RETRY_MS = [5_000, 20_000];
 /** Reply id -> how many of its notes were queued, so each note is read once. */
 const notesQueued = new Map<string, number>();
+/** Reply id -> how many of its questions were queued, so each is read once. */
+const interruptsQueued = new Map<string, number>();
 /** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
 const introduced = new Set<string>();
 /**
@@ -371,10 +375,10 @@ function chatLabel(chat: Chat): string {
 }
 
 /** Muted in the settings: the bot, or a word in what would be read. */
-function unwanted({ chat, reply, note }: Queued): boolean {
+function unwanted({ chat, reply, note, interrupt }: Queued): boolean {
   const folder = botFolder(chat.home);
   if (folder && prefs?.mutedBots?.includes(folder)) return true;
-  const text = (note ?? (prefs?.include === "full" ? reply.full : reply.answer)).toLowerCase();
+  const text = (note ?? interrupt ?? (prefs?.include === "full" ? reply.full : reply.answer)).toLowerCase();
   return (prefs?.mutedWords ?? []).some((word) => {
     const w = word.trim().toLowerCase();
     if (!w) return false;
@@ -441,15 +445,26 @@ async function tick() {
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
           capMap(notesQueued);
-          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
+          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? false))
             for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, since: Date.now(), note });
+        }
+        // A question is the agent waiting on the person: it is read even when the reply already was,
+        // and even with notes off — unless the answer already says it.
+        const interrupts = r.interrupts ?? [];
+        const hadI = interruptsQueued.get(r.id) ?? 0;
+        if (interrupts.length > hadI) {
+          interruptsQueued.set(r.id, interrupts.length);
+          capMap(interruptsQueued);
+          if (!old && !r.fromAgent)
+            for (const interrupt of interrupts.slice(hadI))
+              if (!r.answer.includes(interrupt)) queue.push({ reply: r, chat, at: 0, since: Date.now(), interrupt });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
         capSet(settled);
         // Only replies to the person: a bot answering another agent's mail is not read out.
         if (old || r.fromAgent) continue;
-        const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note);
+        const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note && !q.interrupt);
         if (at >= 0) queue.splice(at, 1);
         queue.push({ reply: r, chat, at: Date.now(), since: Date.now() });
       }
@@ -459,9 +474,9 @@ async function tick() {
     if (muted) return void (queue.length = 0);
     for (let i = queue.length - 1; i >= 0; i--) if (unwanted(queue[i])) queue.splice(i, 1);
     const next = queue.find((q) => (retryAt.get(q.chat.id) ?? 0) <= Date.now());
-    if (!next || (!next.note && Date.now() - next.at < SETTLE_MS)) return;
+    if (!next || (!(next.note || next.interrupt) && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;
-    const { reply: queued, chat, note } = next;
+    const { reply: queued, chat, note, interrupt } = next;
     // It stays in the queue until every lookup has worked, so a failed one is tried again.
     const remove = () => {
       if (queue.includes(next)) queue.splice(queue.indexOf(next), 1);
@@ -473,7 +488,7 @@ async function tick() {
     const asked = (next.asked ??= await deps.lastAsked(sid));
     if (asked > next.since) return void remove(); // asked again while it waited
     let reply = queued;
-    if (!note) {
+    if (!note && !interrupt) {
       const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
       if (!now || !isReady(now)) {
         // The agent carried on: forget it for now, it comes back when it is ready again.
@@ -495,9 +510,9 @@ async function tick() {
     if (wroteAgain || unwanted({ ...next, reply })) return;
     // Replies from a chat other than the one on screen say whose they are first.
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}. `;
-    deps.log(`Speak to Me: reading ${note ? "a note from " : ""}${reply.id}`);
+    deps.log(`Speak to Me: reading ${note ? "a note from " : interrupt ? "a question from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
-    const only = note ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
+    const only = note ?? interrupt ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? false) ? reply.answer : undefined);
     void read(reply, { from, only, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
     readingItem = next;
   } catch (error) {
@@ -514,7 +529,7 @@ function readAgain(item: Queued): boolean {
   const wait = VOICE_RETRY_MS[item.failed ?? 0];
   if (wait === undefined) return false;
   // A newer reply of that chat is already waiting; the old one is not worth a second try.
-  if (!item.note && queue.some((q) => q.chat.id === item.chat.id && !q.note)) return true;
+  if (!item.note && !item.interrupt && queue.some((q) => q.chat.id === item.chat.id && !q.note && !q.interrupt)) return true;
   item.failed = (item.failed ?? 0) + 1;
   retryAt.set(item.chat.id, Date.now() + wait);
   queue.unshift(item);
@@ -532,8 +547,8 @@ export async function readLatest() {
   // Read here, so it is not read again when its turn in the queue comes. Its notes are part of the full text only.
   const full = prefs.include === "full";
   for (let i = queue.length - 1; i >= 0; i--) {
-    const { reply, note } = queue[i];
-    if (reply.id === latest.id && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
+    const { reply, note, interrupt } = queue[i];
+    if (reply.id === latest.id && !interrupt && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
   }
   if (isReady(latest)) settled.add(latest.id); // finished but not queued yet: it would be read a second time
   readingItem = undefined;

@@ -43,6 +43,8 @@ export type Reply = {
   ready?: boolean;
   /** Orca chats only: the agent's notes so far that a tool call followed, so each one is finished. */
   notes?: string[];
+  /** Orca chats only: questions the agent asked and is waiting on, in order; each is read once. */
+  interrupts?: string[];
 };
 
 /** Agents coordinating through Orca answer each other with this when there is nothing to say. */
