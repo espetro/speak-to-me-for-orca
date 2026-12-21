@@ -24,7 +24,8 @@ import { FILE as KEYS_FILE, setShortcut, shortcuts } from "./shortcuts.ts";
 import { label } from "./keys.ts";
 import { fit, TEXT_MAX, TIP_MAX } from "./fit.ts";
 import { stopAnywhere, watchAnywhere } from "./globalkeys.ts";
-import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
+import { offlineSynthesize, offlineVoices } from "./engines.ts";
+import { isOfflineVoice } from "./voices.ts";
 
 // ---------- speech ----------
 
@@ -60,9 +61,12 @@ export async function speak(input: unknown, signal?: AbortSignal) {
   if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) throw invalid("text must be 1-2000 characters");
   if (![voice, rate, pitch, volume].every((v) => typeof v === "string")) throw invalid("voice, rate, pitch and volume are strings");
   const prosody = { voice, rate, pitch, volume } as Prosody;
-  if (isWindowsVoice(prosody.voice)) {
-    // Offline Windows voice: a WAV the panel decodes like Edge's MP3, without word timings.
-    return serial(async () => ({ audio: (await windowsSynthesize(text, prosody)).toString("base64"), boundaries: [] }));
+  if (isOfflineVoice(prosody.voice)) {
+    // Offline voice: a WAV the panel decodes like Edge's MP3, without word timings.
+    return serial(async () => {
+      const clip = await offlineSynthesize(text, prosody, signal);
+      return { audio: Buffer.from(clip.audio).toString("base64"), boundaries: clip.boundaries, format: clip.format };
+    });
   }
   return serial(async () => {
     const started = Date.now();
@@ -70,7 +74,7 @@ export async function speak(input: unknown, signal?: AbortSignal) {
       if (signal?.aborted) throw Object.assign(new Error("cancelled"), { code: "cancelled" });
       try {
         const { audio, boundaries } = await synthesize(text, prosody);
-        return { audio: Buffer.from(audio).toString("base64"), boundaries };
+        return { audio: Buffer.from(audio).toString("base64"), boundaries, format: "mp3" };
       } catch (error) {
         if (attempt >= ATTEMPTS || Date.now() - started > RETRY_BUDGET_MS || /Not a (voice|prosody)/.test(String(error))) throw error;
         await sleep(RETRY_DELAY_MS * 2 ** (attempt - 1));
@@ -206,11 +210,11 @@ function guard() {
 const activate: Activate = (orca) => {
   guard();
   orca.panels.handle("speak", (input, { signal }) => speak(input, signal));
-  // Edge voices, then Windows' own (ids start with "win:").
-  // Without a connection the Windows ones still load.
+  // Edge voices, then every offline engine this machine has ("win:", "say:", "pocket:", "sherpa:").
+  // Without a connection the offline ones still load.
   orca.panels.handle("voices", async () => {
-    const [edge, windows] = await Promise.allSettled([listVoices(), windowsVoices()]);
-    const installed = windows.status === "fulfilled" ? windows.value : [];
+    const [edge, offline] = await Promise.allSettled([listVoices(), offlineVoices()]);
+    const installed = offline.status === "fulfilled" ? offline.value : [];
     if (edge.status === "fulfilled") return [...edge.value, ...installed];
     if (installed.length) return installed;
     throw edge.reason;
@@ -248,7 +252,7 @@ const activate: Activate = (orca) => {
     replies: (conversationId) => replies({ conversationId }),
     speak,
     log: (message) => orca.log(message),
-    synth: (text, prosody) => synthesize(text, prosody as Prosody),
+    synth: (text, prosody) => (isOfflineVoice(prosody.voice) ? offlineSynthesize(text, prosody as Prosody) : synthesize(text, prosody as Prosody)),
   });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
   const latest = () => {

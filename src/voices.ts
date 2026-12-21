@@ -1,0 +1,21 @@
+/**
+ * Voice ids and which engine makes them. Shared by the worker and the panel, so it must stay free
+ * of Node imports. An id is "<engine>:<name>" for every offline engine; Edge voices have no prefix.
+ */
+
+export const OFFLINE_ENGINES = ["win", "say", "pocket", "sherpa", "espeak", "flite", "custom"] as const;
+export type OfflineEngine = (typeof OFFLINE_ENGINES)[number];
+
+/** Edge Read Aloud voice names end in "Neural"; everything else is one of ours. */
+export const isOfflineVoice = (shortName: string) => OFFLINE_ENGINES.some((engine) => shortName.startsWith(`${engine}:`));
+
+/** Which engine a voice id belongs to; undefined for the online Edge service. */
+export function engineOf(shortName: string): OfflineEngine | undefined {
+  return OFFLINE_ENGINES.find((engine) => shortName.startsWith(`${engine}:`));
+}
+
+/** "say:Alex" -> "Alex"; an Edge name comes back unchanged. */
+export const localName = (shortName: string) => {
+  const engine = engineOf(shortName);
+  return engine ? shortName.slice(engine.length + 1) : shortName;
+};

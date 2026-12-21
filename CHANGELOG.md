@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Offline voices on every platform: macOS `say` (always installed), `espeak-ng`/`espeak` and `flite` when on PATH, `pocket-tts` and `sherpa-onnx` models when present, a custom engine via `SPEAK_TO_ME_TTS_CMD`/`TTS_CMD`, alongside the existing Windows SAPI voices. They appear in the same voice list under "On this computer (offline)" and never send text anywhere.
+- Playback is a module (`src/player.ts`) behind one interface: pipe player on Windows/Linux, file player on macOS, fixtures for tests.
+- Fixes: `node:sqlite` is probed before use and locked reads are retried; bot names refresh after a minute instead of caching forever; `settled`/`introduced`/`notesQueued` are capped; mute words match on word boundaries and ignore entries under three letters; offline engine calls have timeouts.
+
 ## 1.4.0
 
 - While a reply is read, the status bar shows a red ■ that stops it and goes on to the next one, and the bot and chat it comes from. Click the name to open that chat. The panel's Reading section sets how many letters of each to show.

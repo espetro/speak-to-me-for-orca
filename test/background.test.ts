@@ -662,3 +662,53 @@ test("the status bar names the chat being read, by the worker or the panel, and 
     background.panelPlays(undefined);
     assert.deepEqual([shown().speaking, shown().sounding], ["", false]);
   }));
+
+test("muted words stay muted in every script, and only whole words match", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 6_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["K", "1"]]);
+  let replies: Reply[] = [];
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:K", epoch: "e", title: "K" }],
+    revisions: async () => new Map(revisions),
+    chatReplies: async () => replies,
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  const muted = ["ok", "UI", "c++", "no", "sí", "да", "ИИ", "確認", "東京", "검수", "서울", "测试", "北京", "the", "test"];
+  background.panelPulse(false, { ...(prefs as object), mutedWords: muted } as never);
+  const say = (id: string, answer: string) => ({ ...reply("K", id), answer, full: answer });
+  try {
+    await run(2);
+    // Every one of these carries a muted word, short ones and symbol ones included.
+    const silenced = [
+      say("1", "ok then"), say("2", "the UI is ready"), say("3", "written in c++"), say("4", "no sé"), say("5", "el sí de las niñas"),
+      say("6", "да, конечно"), say("7", "ИИ отвечает"), say("8", "確認します"), say("9", "東京に行く"), say("10", "검수 중입니다"),
+      say("11", "서울에서"), say("12", "测试一下"), say("13", "北京欢迎你"), say("14", "the answer"), say("15", "test this"),
+    ];
+    replies = silenced;
+    revisions.set("K", "2");
+    await run(8);
+    assert.deepEqual(spoken, []);
+
+    // "another" is not "the", "testing" is not "test": neither matches inside a longer word.
+    replies = [say("16", "another testing session")];
+    revisions.set("K", "3");
+    background.panelPulse(false, { ...(prefs as object), mutedWords: ["the", "test"] } as never);
+    await run(8);
+    assert.ok(spoken.join("\n").includes("another testing session"), `spoken: ${JSON.stringify(spoken)}`);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});

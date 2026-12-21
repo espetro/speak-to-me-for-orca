@@ -1,29 +1,65 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
+import { filePlayer, fixturePlayer } from "../src/player.ts";
 
-process.env.TEMP = process.env.TMP = process.env.TMPDIR = mkdtempSync(join(tmpdir(), "speak-to-me-test-"));
-process.env.PATH = process.env.Path = ""; // no ffplay to be found by name
-const background = await import("../src/background.ts");
+const never = new AbortController().signal;
 
-test("reading ends when ffplay is not on PATH", async () => {
-  const reply = { id: "chat:A:1", conversationId: "chat:A", at: 0, prompt: "Hi", fromAgent: false, answer: "Short.", full: "Short.", done: true, idle: true, ready: true };
-  background.start({
-    chats: async () => [], revisions: async () => new Map(), chatReplies: async () => [], lastAsked: async () => 0,
-    pulse: async () => ({ conversationId: "chat:A", fingerprint: "" }), replies: async () => [reply],
-    speak: async () => { throw new Error("unused"); },
-    synth: async () => ({ audio: new Uint8Array(16), boundaries: [] }),
-    log: () => {},
-  });
-  background.panelPulse(false, { autoRead: true, wanted: "current", include: "answer", rules: {}, voice: "en-US-AvaNeural", rate: "+0%", pitch: "+0Hz", volume: "+0%" } as never);
-  try {
-    await background.readLatest();
-    assert.equal(background.readingNow(), true);
-    for (let i = 0; i < 60 && background.readingNow(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(background.readingNow(), false);
-  } finally {
-    background.stop();
-  }
+test("WAV pieces play one at a time, never concatenated", async () => {
+  const played: Buffer[] = [];
+  const play = async (audio: Buffer) => {
+    played.push(Buffer.from(audio));
+  };
+  const player = filePlayer("wav", never, play as never);
+  const a = Buffer.from("RIFF....WAVEa");
+  const b = Buffer.from("RIFF....WAVEb");
+  const c = Buffer.from("RIFF....WAVEc");
+  player.write(a);
+  player.write(b);
+  await new Promise((resolve) => setImmediate(resolve));
+  player.write(c);
+  await player.end();
+  assert.deepEqual(played, [a, b, c]);
+});
+
+test("a piece written while another plays is not joined to it", async () => {
+  const played: Buffer[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const play = async (audio: Buffer) => {
+    played.push(Buffer.from(audio));
+    if (played.length === 1) await gate;
+  };
+  const player = filePlayer("wav", never, play as never);
+  const a = Buffer.from("first");
+  const b = Buffer.from("second");
+  player.write(a);
+  player.write(b);
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await player.end();
+  assert.equal(played.length, 2);
+  assert.deepEqual(played[0], a);
+  assert.deepEqual(played[1], b);
+});
+
+test("stop drops the pieces still waiting", async () => {
+  const played: Buffer[] = [];
+  const play = async (audio: Buffer) => {
+    played.push(Buffer.from(audio));
+    await new Promise(() => {});
+  };
+  const player = filePlayer("wav", never, play as never);
+  player.write(Buffer.from("first"));
+  player.write(Buffer.from("second"));
+  await new Promise((resolve) => setImmediate(resolve));
+  player.stop();
+  player.end().catch(() => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(played.length, 1);
+});
+
+test("fixturePlayer records what it is given", () => {
+  const player = fixturePlayer();
+  player.write(Buffer.from("x"));
+  assert.equal(player.chunks.length, 1);
 });

@@ -4,17 +4,16 @@
  * settings it uses; when no visible panel has reported for a few seconds, the worker takes over,
  * makes the speech itself and plays it with ffplay, without a window.
  */
-import { spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { unlink, writeFile } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { botFolder } from "./bots.ts";
+import { createPlayer, playOnce, PlayerError, type AudioFormat, type Player } from "./player.ts";
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
-import { isWindowsVoice, windowsSynthesize } from "./winvoice.ts";
+import { isOfflineVoice } from "./voices.ts";
 
 export type Prefs = {
   autoRead: boolean;
@@ -48,10 +47,10 @@ type Deps = {
   lastAsked: (sessionId: string) => Promise<number>;
   pulse: (wanted: string) => Promise<{ conversationId: string | null; fingerprint: string }>;
   replies: (conversationId: string) => Promise<Reply[]>;
-  speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[] }>;
+  speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[]; format?: string }>;
   log: (message: string) => void;
   /** Speech without the panel's one-at-a-time queue, so pieces can be made side by side. */
-  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[] }>;
+  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[]; format?: AudioFormat }>;
 };
 
 const TICK_MS = 1_000;
@@ -70,9 +69,6 @@ const HNS = 1e7;
 export const BAR_BOT = 2;
 export const BAR_TITLE = 6;
 const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
-/** A Mac plays files with its own afplay, so nothing needs installing there. */
-const MAC = process.platform === "darwin";
-const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
 
 let deps: Deps | undefined;
 let prefs: Prefs | undefined = (() => {
@@ -95,7 +91,6 @@ let problem = "";
 let ticking = false;
 const settled = new Set<string>();
 let reading: AbortController | undefined;
-let player: ChildProcess | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Called on every panel pulse. */
@@ -186,7 +181,7 @@ const showState = () => onState?.({ muted, ready: prefs !== undefined, problem, 
 function showSpeaking() {
   const shown = workerShown ?? (panelSounding ? panelShown : undefined);
   const chat = shown?.chat;
-  speakingChat = shown?.label && chat ? { id: chat.id, bot: botNames.get(chat.home ?? "") ?? "" } : undefined;
+  speakingChat = shown?.label && chat ? { id: chat.id, bot: botNames.get(chat.home ?? "")?.name ?? "" } : undefined;
   const next = shown?.label ?? "";
   const nowSounding = Boolean(workerShown) || panelSounding;
   if (next === speaking && nowSounding === sounding) return;
@@ -242,7 +237,7 @@ async function say(text: string) {
     const { voice, rate, pitch, volume } = prefs;
     const clip = await deps.speak({ text, voice, rate, pitch, volume }, controller.signal);
     const last = clip.boundaries.at(-1);
-    await play(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal, isWindowsVoice(voice) ? "wav" : "mp3");
+    await playOnce(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal, (clip.format as AudioFormat) ?? "mp3");
   } catch {
     // the spoken note is only a courtesy
   } finally {
@@ -251,12 +246,11 @@ async function say(text: string) {
 }
 
 export function stopReading() {
+  // Aborting reaches every player: the stream and each one-shot clip listen on this signal.
   reading?.abort();
   reading = undefined;
   readingFrom = undefined;
   if (workerShown) (workerShown = undefined), showSpeaking();
-  player?.kill();
-  player = undefined;
 }
 
 /** Stops only what is being read now; whatever waits in the queue is read next. Does nothing in silence. */
@@ -328,21 +322,40 @@ const SETTLE_MS = 2_500;
 type ReadingFrom = { sid: string; rev: string | undefined; asked: number };
 /** The chat whose reply is playing, to stop when the person writes there again. */
 let readingFrom: ReadingFrom | undefined;
-const botNames = new Map<string, string>();
+const botNames = new Map<string, { name: string; at: number }>();
+
+/** History maps grow with every reply ever seen; past this they forget their oldest entries. */
+const HISTORY_CAP = 4_000;
+const capSet = <T>(set: Set<T>) => {
+  if (set.size <= HISTORY_CAP) return;
+  for (const v of set) {
+    set.delete(v);
+    if (set.size <= HISTORY_CAP - 1_000) break;
+  }
+};
+const capMap = <K, V>(map: Map<K, V>) => {
+  if (map.size <= HISTORY_CAP) return;
+  for (const k of map.keys()) {
+    map.delete(k);
+    if (map.size <= HISTORY_CAP - 1_000) break;
+  }
+};
 
 /** The bot a chat belongs to, from bot.json in its home folder (Orca bots live in ~/.orca/bots/<folder>). */
+const BOT_NAME_TTL_MS = 60_000;
 function botName(chat: Chat): string {
   const home = chat.home ?? "";
-  if (!botNames.has(home)) {
-    let name = "";
-    try {
-      name = (JSON.parse(readFileSync(join(home, "bot.json"), "utf8")) as { name?: string }).name ?? "";
-    } catch {
-      // not a bot's folder
-    }
-    botNames.set(home, name);
+  const cached = botNames.get(home);
+  if (cached && Date.now() - cached.at < BOT_NAME_TTL_MS) return cached.name || chat.title;
+  let name = "";
+  try {
+    name = (JSON.parse(readFileSync(join(home, "bot.json"), "utf8")) as { name?: string }).name ?? "";
+  } catch {
+    // not a bot's folder
   }
-  return botNames.get(home) || chat.title;
+  botNames.set(home, { name, at: Date.now() });
+  capMap(botNames);
+  return name || chat.title;
 }
 
 /** What the status bar shows while a chat is read: "bot · chat title", or the title alone outside a bot. */
@@ -360,7 +373,15 @@ function unwanted({ chat, reply, note }: Queued): boolean {
   const folder = botFolder(chat.home);
   if (folder && prefs?.mutedBots?.includes(folder)) return true;
   const text = (note ?? (prefs?.include === "full" ? reply.full : reply.answer)).toLowerCase();
-  return (prefs?.mutedWords ?? []).some((word) => word && text.includes(word.toLowerCase()));
+  return (prefs?.mutedWords ?? []).some((word) => {
+    const w = word.trim().toLowerCase();
+    if (!w) return false;
+    // Han, kana and Hangul text has no spaces: a word there is a substring, or it never matches.
+    // Everything else matches on letter boundaries, so "the" does not match "other" but short
+    // words ("no", "sí", "да", "ok") still do; `\b` would fail after symbols and CJK letters.
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(w)) return text.includes(w);
+    return new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text);
+  });
 }
 
 const voiceOf = (chat: Chat | undefined) => prefs?.botVoices?.[botFolder(chat?.home) ?? ""];
@@ -417,11 +438,13 @@ async function tick() {
         const notes = r.notes ?? [];
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
+          capMap(notesQueued);
           if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
             for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, since: Date.now(), note });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
+        capSet(settled);
         // Only replies to the person: a bot answering another agent's mail is not read out.
         if (old || r.fromAgent) continue;
         const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note);
@@ -539,6 +562,7 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!/[\p{L}\p{N}]/u.test(body)) return;
   const introducedNow = !introduced.has(reply.id);
   introduced.add(reply.id);
+  capSet(introduced);
   /** Nothing was heard: try later if there are tries left, else say so in the status bar. */
   const unread = (error: Error) => {
     if (introducedNow) introduced.delete(reply.id);
@@ -555,12 +579,6 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const { rate, pitch, volume } = prefs;
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
-  if (isWindowsVoice(voice)) return readWindows(parts, { voice, rate, volume }, controller, (error) => {
-    // Only to another voice on this computer: an online one would send the text out.
-    if (voice === prefs?.voice || !isWindowsVoice(prefs?.voice ?? "")) return unread(error);
-    if (introducedNow) introduced.delete(reply.id);
-    void read(reply, { ...options, voice: undefined });
-  });
   const prosody = { voice, rate, pitch, volume };
   const make = async (t: string) => {
     try {
@@ -577,22 +595,26 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
       made[k].catch(() => {});
     }
   };
-  let stream: { write(b: Buffer): void; end(): Promise<void> } | undefined;
+  let stream: Player | undefined;
+  let format: AudioFormat | undefined;
   try {
     for (let i = 0; i < parts.length; i++) {
       ensure(i + AHEAD - 1);
       const clip = await made[i];
       if (signal.aborted) return;
-      stream ??= MAC ? openFiles(signal) : openStream(signal);
-      // One player for the whole reply: pieces stream into it, so no player starts between them.
-      stream.write(trimmed(clip));
+      // The voice decides the container: Edge MP3, every offline engine WAV. One player for the
+      // whole reply, so no player starts between pieces.
+      format ??= clip.format ?? "mp3";
+      stream ??= createPlayer(format, signal);
+      stream.write(format === "mp3" ? trimmed(clip) : Buffer.from(clip.audio));
     }
     await stream?.end();
     if (!signal.aborted) setProblem("");
   } catch (error) {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
-    // The bot's own voice may be gone from the service; nothing was heard yet, so the usual one reads it.
-    if (!signal.aborted && !stream && voice !== prefs.voice) {
+    // The bot's own voice may be gone; nothing was heard yet, so the usual one reads it — but an
+    // offline voice never becomes an online one, which would send the text out.
+    if (!signal.aborted && !stream && voice !== prefs.voice && !(isOfflineVoice(voice) && !isOfflineVoice(prefs.voice))) {
       if (introducedNow) introduced.delete(reply.id);
       return read(reply, { ...options, voice: undefined });
     }
@@ -602,31 +624,6 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   } finally {
     endReading(controller);
   }
-}
-
-/** afplay says nothing about its progress; ending sooner than this after it started, it had not begun to sound. */
-const SILENT_MS = 400;
-/** Whether a player has begun to sound. ffplay prints its clock: "nan" until then, then the seconds played. */
-function soundOf(child: ChildProcess): () => boolean {
-  const since = performance.now();
-  let sounded = false;
-  child.stderr?.on("data", (chunk) => (sounded ||= /(?:^|[\r\n])\s*\d+\.\d+ /.test(String(chunk))));
-  return () => (child.stderr ? sounded : performance.now() - since > SILENT_MS);
-}
-/** `heard`: some of it may have been heard, so it is not said again by itself. */
-class PlayerError extends Error {
-  heard: boolean;
-  missing: boolean;
-  constructor(message: string, heard: boolean, missing = false) {
-    super(message);
-    this.heard = heard;
-    this.missing = missing;
-  }
-}
-/** Why a player that ended by itself failed, if it did. Without a sound device ffplay ends as if all went well, its clock never started. */
-function failure(child: ChildProcess, code: number | null, sounded: boolean, heardBefore = false): PlayerError | undefined {
-  if (code) return new PlayerError(`the player stopped with an error (${code})`, heardBefore || sounded);
-  if (child.stderr && !sounded) return new PlayerError("no sound came out, check the sound device", heardBefore);
 }
 
 /** Edge sends constant-bitrate MP3 (24 kHz, 48 kbit/s) ending in about a second of silence; cut it at whole frames. */
@@ -639,127 +636,4 @@ function trimmed(clip: { audio: Uint8Array; boundaries: { offset: number; durati
   if (!last || !sync) return audio;
   const frames = Math.ceil(((last.offset + last.duration) / HNS + TAIL) / FRAME_SECONDS);
   return audio.subarray(0, Math.min(audio.length, frames * FRAME_BYTES));
-}
-
-/** For afplay, which reads no stream: what came in during one file plays together as the next. */
-function openFiles(signal: AbortSignal) {
-  const waiting: Buffer[] = [];
-  let heardSome = false;
-  let played = Promise.resolve();
-  return {
-    write(b: Buffer) {
-      waiting.push(b);
-      played = played.then(async () => {
-        if (signal.aborted || !waiting.length) return;
-        await play(Buffer.concat(waiting.splice(0)), undefined, signal, "mp3", heardSome);
-        heardSome = true;
-      });
-      played.catch(() => {}); // reported by end()
-    },
-    end: () => played,
-  };
-}
-
-function openStream(signal: AbortSignal) {
-  const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats", "-probesize", "32", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0"];
-  const pending: Buffer[] = [];
-  let exe = 0;
-  let ended = false;
-  let p: ChildProcess;
-  let finished!: () => void;
-  let failed!: (error: Error) => void;
-  const done = new Promise<void>((resolve, reject) => ((finished = resolve), (failed = reject)));
-  done.catch(() => {}); // reported by end()
-  const start = () => {
-    const child = spawn(FFPLAY[exe], args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
-    p = player = child;
-    const sounded = soundOf(child);
-    child.stdin?.on("error", () => {});
-    // "close", not "exit": by then everything it printed has been read.
-    child.on("close", (code) => {
-      if (child.pid === undefined) return; // it never started: see "error"
-      const error = signal.aborted ? undefined : failure(child, code, sounded());
-      error ? failed(error) : finished();
-    });
-    child.on("error", () => {
-      if (child.pid !== undefined) return; // it did start
-      if (signal.aborted) return finished();
-      if (++exe >= FFPLAY.length) return failed(new PlayerError("ffplay was not found", false, true));
-      // "ffplay" not on PATH: try the full path once, with what was written so far.
-      start();
-      for (const b of pending) p.stdin?.write(b);
-      if (ended) p.stdin?.end();
-    });
-  };
-  start();
-  const onAbort = () => p.kill();
-  signal.addEventListener("abort", onAbort, { once: true });
-  return {
-    write(b: Buffer) {
-      pending.push(b);
-      p.stdin?.write(b);
-    },
-    end: () => {
-      ended = true;
-      p.stdin?.end();
-      return done.finally(() => {
-        signal.removeEventListener("abort", onAbort);
-        if (player === p) player = undefined;
-      });
-    },
-  };
-}
-
-/** Windows voices are made locally and fast: the first piece alone so speech starts at once, then the rest. */
-async function readWindows(parts: string[], prosody: { voice: string; rate: string; volume: string }, controller: AbortController, unread: (error: Error) => void) {
-  const { signal } = controller;
-  let heardSome = false;
-  try {
-    const halves = [parts.slice(0, 1), parts.slice(1)].filter((h) => h.length).map((h) => windowsSynthesize(h.join(" "), prosody));
-    for (const half of halves) half.catch(() => {});
-    for (const half of halves) {
-      const wav = await half;
-      if (signal.aborted) return;
-      await play(wav, undefined, signal, "wav", heardSome);
-      if (signal.aborted) return;
-      heardSome = true;
-    }
-    setProblem("");
-  } catch (error) {
-    if (signal.aborted) return;
-    deps?.log(`Speak to Me: Windows voice failed: ${(error as Error).message}`);
-    if (heardSome || (error instanceof PlayerError && error.heard)) setProblem((error as Error).message);
-    else unread(error as Error);
-  } finally {
-    endReading(controller);
-  }
-}
-
-async function play(audio: Buffer, seconds: number | undefined, signal: AbortSignal, ext = "mp3", heardBefore = false) {
-  const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
-  const args = [...(MAC ? [] : ["-nodisp", "-autoexit", "-loglevel", "quiet", "-stats"]), ...(seconds ? ["-t", seconds.toFixed(2)] : []), file];
-  try {
-    await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
-    for (const exe of MAC ? ["/usr/bin/afplay"] : FFPLAY) {
-      if (signal.aborted) return; // stopped while the file was written
-      const ok = await new Promise<boolean>((resolve, reject) => {
-        const p = spawn(exe, args, { windowsHide: true, stdio: ["ignore", "ignore", MAC ? "ignore" : "pipe"] });
-        player = p;
-        const sounded = soundOf(p);
-        const onAbort = () => p.kill();
-        signal.addEventListener("abort", onAbort, { once: true });
-        p.on("error", () => resolve(false));
-        p.on("close", (code) => {
-          signal.removeEventListener("abort", onAbort);
-          const error = signal.aborted ? undefined : failure(p, code, sounded(), heardBefore);
-          error ? reject(error) : resolve(true);
-        });
-      });
-      if (ok) return;
-    }
-    throw new PlayerError(`${MAC ? "afplay" : "ffplay"} was not found`, heardBefore, true);
-  } finally {
-    player = undefined;
-    unlink(file).catch(() => {});
-  }
 }

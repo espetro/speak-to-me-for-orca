@@ -16,7 +16,7 @@ I wanted to keep working away from my desk while still hearing what my agents we
 
 Korean replies are read in Korean. Menus and settings are in English.
 
-It runs on Windows, Mac and Linux. Microsoft's online voices work on all three platforms. The text read aloud is sent to Microsoft. On Windows you can also use voices that work offline.
+It runs on Windows, Mac and Linux. Microsoft's online voices work on all three platforms. The text read aloud is sent to Microsoft. Every platform also has voices that work offline: Windows' own, the ones built into macOS, `espeak-ng`/`flite` on Linux, `pocket-tts` or `sherpa-onnx` models if you install them, or any command you point `SPEAK_TO_ME_TTS_CMD` at.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stm-demo-dark.gif">
@@ -136,12 +136,14 @@ You can save up to 10 favorite voices and reorder them by dragging.
 
 | | Online voices | Offline voices |
 | --- | --- | --- |
-| Works on | Windows, Mac and Linux | Windows |
-| Sound | Natural, in many languages | More robotic |
+| Works on | Windows, Mac and Linux | Windows, Mac and Linux |
+| Sound | Natural, in many languages | More robotic, except pocket-tts |
 | Word highlight | Yes | No |
 | Pitch | Adjustable | Fixed |
 | Internet | Needed | Not needed |
 | Where the text goes | To Microsoft's speech service | Stays on your computer |
+
+Offline voices are marked **On this computer (offline)** in the voice list. On a Mac these are the voices built into `say`; on Windows, the installed SAPI voices; on Linux, `espeak-ng` (or `espeak`) and `flite` when installed. With [`pocket-tts`](https://github.com/kyutai-labs/pocket-tts) on your PATH its neural voices (English, French, German, Italian, Spanish, Portuguese) join the list, `sherpa-onnx` VITS/Piper models placed in `~/.config/speak-to-me/sherpa/<name>/` (or `$SPEAK_TO_ME_SHERPA_MODELS`) appear as `sherpa:<name>` voices, and any other command that writes WAV — piper, a wrapper script — can be plugged in with `SPEAK_TO_ME_TTS_CMD` (or `TTS_CMD`), e.g. `SPEAK_TO_ME_TTS_CMD='piper --model voice.onnx --output_file {out}'`. The command gets the text on stdin; `{out}`, `{voice}`, `{rate}` and `{text}` placeholders are filled in, and without `{out}` the WAV is read from its stdout.
 
 If your usual voice is offline but a bot has an online one, that bot's replies go to Microsoft.
 
@@ -174,7 +176,7 @@ The panel follows Orca's light or dark theme.
 
 - Speak to Me reads your chats on your computer and never changes them. It doesn't keep a history of your replies. When playback or offline voice synthesis needs temporary audio or text files, Speak to Me deletes those files afterward.
 - **Online voices** send the text being read to the speech service behind Edge's Read Aloud. You don't need an account to use online voices.
-- **Offline voices** come with Windows, and nothing leaves your computer.
+- **Offline voices** come with the system or the engines above, and nothing leaves your computer.
 
 <details>
 <summary><b>What it reads and saves</b></summary>
@@ -188,7 +190,7 @@ The panel follows Orca's light or dark theme.
 ## If you don't hear anything
 
 - Look at the label in the status bar and the table above.
-- On Windows or Linux, run `ffplay -version` in a terminal. If it isn't found, install FFmpeg and restart Orca.
+- On Windows or Linux, run `ffplay -version` in a terminal. If it isn't found, install FFmpeg and restart Orca — on Linux the system players (`paplay`, `aplay`, `pw-play`) are used for offline voices until then.
 - `orca plugin logs impinethanku.speak-to-me` shows what it's doing.
 
 To turn the plugin off completely, run `orca plugin disable impinethanku.speak-to-me`.

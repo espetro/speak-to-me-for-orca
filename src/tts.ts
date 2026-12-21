@@ -43,7 +43,8 @@ const CONFIG =
 export type Prosody = { voice: string; rate: string; pitch: string; volume: string };
 /** Times in 100-nanosecond units, as the service reports them. */
 export type Boundary = { offset: number; duration: number; text: string };
-export type Clip = { audio: Uint8Array; boundaries: Boundary[] };
+/** `format` is the container `audio` is in; Edge always sends MP3, offline engines send WAV. */
+export type Clip = { audio: Uint8Array; boundaries: Boundary[]; format?: "mp3" | "wav" };
 
 const id = () => randomUUID().replaceAll("-", "");
 const query = () => `Sec-MS-GEC=${secMsGec()}&Sec-MS-GEC-Version=${GEC_VERSION}`;
@@ -177,7 +178,7 @@ export async function synthesize(text: string, prosody: Prosody): Promise<Clip> 
   return turn(await open(), text, prosody);
 }
 
-export type Voice = { ShortName: string; Locale: string; Gender: string; FriendlyName?: string };
+export type Voice = { ShortName: string; Locale: string; Gender: string; FriendlyName?: string; Offline?: boolean };
 
 export async function listVoices(): Promise<Voice[]> {
   const response = await net.fetch(`https://${BASE}/voices/list?trustedclienttoken=${TRUSTED_CLIENT_TOKEN}&${query()}`, {

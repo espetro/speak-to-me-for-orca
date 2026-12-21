@@ -8,6 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
+import { isOfflineVoice, localName } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -52,7 +53,7 @@ const defaults = {
 /** The voice's own speed, pitch and loudness. */
 const NEUTRAL = { rate: 0, pitch: 0, volume: 0 };
 type Settings = typeof defaults;
-type Voice = { ShortName: string; Locale: string; Gender: string };
+type Voice = { ShortName: string; Locale: string; Gender: string; FriendlyName?: string; Offline?: boolean };
 type Clip = { buffer: AudioBuffer; words: Word[]; length: number };
 
 // localStorage persists per plugin in Orca's frames, but can still throw: never let it break the panel.
@@ -290,7 +291,7 @@ function clip(i: number): Promise<Clip> {
     const mine = owner;
     pending = make(text, { ...settings, voice }, controller.signal).catch(async (error) => {
       // An offline voice never turns into an online one: that would send the text out.
-      if (voice === settings.voice || (isWin(voice) && !isWin(settings.voice)) || controller.signal.aborted) throw error;
+      if (voice === settings.voice || (isOfflineVoice(voice) && !isOfflineVoice(settings.voice)) || controller.signal.aborted) throw error;
       const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
       cache.delete(key); // it holds the usual voice, which can be changed
       if (!controller.signal.aborted && owner === mine && voiceFor(ownerBot) === voice) fellBack = true;
@@ -785,11 +786,11 @@ const sliders = {
 type Slider = keyof typeof sliders;
 const SPEED_PRESETS = [-25, 0, 25, 50, 100];
 
-// Windows' own voices come from the worker with ids starting "win:" (offline, no word timings, no pitch).
-const WIN = "win:";
-const isWin = (shortName: string) => shortName.startsWith(WIN);
+// Offline voices come from the worker with an engine prefix ("win:", "say:", "pocket:", "sherpa:"):
+// no word timings, no pitch, and the text never leaves this computer.
+const isOffline = (v: { ShortName: string; Offline?: boolean }) => v.Offline === true || isOfflineVoice(v.ShortName);
 const nameOf = (v: { ShortName: string; Locale: string }) =>
-  isWin(v.ShortName) ? v.ShortName.slice(WIN.length).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
+  isOffline(v) ? localName(v.ShortName).replace(/^Microsoft /, "").replace(/ Desktop$/, "") : voiceName(v.ShortName, v.Locale);
 // "Read new replies aloud" is the worker's on/off switch (shared with Ctrl+M and the status bar item), handled on its own.
 const RULE_SELECTS = ["code", "links", "paths", "ids", "tables"] as const;
 
@@ -815,15 +816,15 @@ function renderSettings() {
   $<HTMLInputElement>("rule-shortCode").checked = settings.rules.shortCode > 0;
   $<HTMLInputElement>("rule-shortCode").disabled = settings.rules.code !== "mention";
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
-  const win = isWin(settings.voice);
-  $("voice-note").textContent = win
-    ? Object.values(settings.botVoices).some((voice) => !isWin(voice))
+  const offline = isOfflineVoice(settings.voice);
+  $("voice-note").textContent = offline
+    ? Object.values(settings.botVoices).some((voice) => !isOfflineVoice(voice))
       ? "Runs on this computer. Replies from bots with an online voice are sent to Microsoft."
       : "Runs on this computer. Nothing you hear is sent anywhere."
     : "Online voice: the text you hear is sent to Microsoft.";
   const pitch = $<HTMLInputElement>("pitch");
-  pitch.disabled = win;
-  pitch.title = win ? "Windows voices don't support pitch" : "";
+  pitch.disabled = offline;
+  pitch.title = offline ? "This voice doesn't support pitch" : "";
   renderFavourites();
   renderMuted();
   renderBotVoices();
@@ -1281,22 +1282,22 @@ const OFFLINE = "On this computer (offline)";
 
 function showVoices(voices: Voice[]) {
   voiceList = voices;
-  const groups = Map.groupBy(voices, (v) => (isWin(v.ShortName) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
+  const groups = Map.groupBy(voices, (v) => (isOffline(v) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
   ui.voice.replaceChildren(
     ...[...groups]
       .sort(([a], [b]) => Number(b === OFFLINE) - Number(a === OFFLINE) || a.localeCompare(b))
       .map(([language, list]) => {
         const group = document.createElement("optgroup");
         group.label = language;
-        for (const v of list) group.append(new Option(`${nameOf(v)} (${isWin(v.ShortName) ? localeName(v.Locale) : v.Gender})`, v.ShortName));
+        for (const v of list) group.append(new Option(`${nameOf(v)} (${isOffline(v) && v.Locale ? localeName(v.Locale) : v.Gender})`, v.ShortName));
         return group;
       }),
   );
   if (!voices.some((v) => v.ShortName === settings.voice)) {
-    // Replace it only with one of its own kind, and only when that kind was listed: Windows voices keep the
+    // Replace it only with one of its own kind, and only when that kind was listed: offline voices keep the
     // text on this computer, and the Edge ones are missing from the list when offline.
-    const local = settings.voice.startsWith("win:");
-    const sameKind = voices.find((v) => v.ShortName.startsWith("win:") === local);
+    const local = isOfflineVoice(settings.voice);
+    const sameKind = voices.find((v) => isOffline(v) === local);
     if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
     else ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
   }
@@ -1309,13 +1310,12 @@ async function loadVoices() {
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
     let voices = await request<Voice[]>("voices");
-    // Only Windows' own voices came back: offline. Keep the saved Edge ones with them, and ask again next time (at: 0).
-    const isWindows = (v: Voice) => v.ShortName.startsWith("win:");
-    const offline = voices.every(isWindows);
-    if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isWindows(v)), ...voices];
+    // Only offline voices came back: the online service is unreachable. Keep the saved online ones with them, and ask again next time (at: 0).
+    const offline = voices.length > 0 && voices.every(isOffline);
+    if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isOffline(v)), ...voices];
     save("voices2", { at: offline ? 0 : Date.now(), voices });
     showVoices(voices);
-    if (!voices.some((v) => isWindows(v) === isWin(settings.voice))) setStatus("Could not load the Edge voices. Windows voices work offline.", true);
+    if (!voices.some((v) => isOffline(v) === isOfflineVoice(settings.voice))) setStatus("Could not load the online voices. The offline ones work without a connection.", true);
   } catch (error) {
     if (cached) return;
     ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
