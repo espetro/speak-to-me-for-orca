@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { secMsGec } from "./gec.ts";
+import { edgeLocale, normalizeLang } from "./lang.ts";
 
 const TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
 const BASE = "speech.platform.bing.com/consumer/speech/synthesize/readaloud";
@@ -40,7 +41,7 @@ const CONFIG =
     },
   });
 
-export type Prosody = { voice: string; rate: string; pitch: string; volume: string };
+export type Prosody = { voice: string; rate: string; pitch: string; volume: string; lang?: string };
 /** Times in 100-nanosecond units, as the service reports them. */
 export type Boundary = { offset: number; duration: number; text: string };
 /** `format` is the container `audio` is in; Edge always sends MP3, offline engines send WAV. */
@@ -61,11 +62,13 @@ const unescapeXml = (text: string) =>
 const VOICE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]+)+Neural$/;
 const AMOUNT = /^[+-]\d{1,3}(%|Hz)$/;
 
-export function ssml(text: string, { voice, rate, pitch, volume }: Prosody): string {
+export function ssml(text: string, { voice, rate, pitch, volume, lang }: Prosody): string {
   if (!VOICE.test(voice)) throw new Error(`Not a voice name: ${voice}`);
   for (const value of [rate, pitch, volume]) if (!AMOUNT.test(value)) throw new Error(`Not a prosody value: ${value}`);
+  // A language the person picked wins; else the voice name's own locale ("en-US-AvaMultilingualNeural").
+  // A fixed en-US mispronounces every other language.
   return (
-    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${normalizeLang(lang) ?? edgeLocale(voice) ?? "en-US"}'>` +
     `<voice name='${voice}'><prosody pitch='${pitch}' rate='${rate}' volume='${volume}'>` +
     `${escapeXml(text)}</prosody></voice></speak>`
   );

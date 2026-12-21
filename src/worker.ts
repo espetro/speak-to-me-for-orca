@@ -37,7 +37,7 @@ const MAX_TEXT = 2000;
 /** No retry starts after this long, so a request settles before the panel's 60 s timeout. */
 const RETRY_BUDGET_MS = 20_000;
 
-type SpeakInput = Prosody & { text: string };
+type SpeakInput = Prosody & { text: string; lang?: string };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -57,10 +57,11 @@ function invalid(message: string): Error {
 }
 
 export async function speak(input: unknown, signal?: AbortSignal) {
-  const { text, voice, rate, pitch, volume } = (input ?? {}) as Partial<SpeakInput>;
+  const { text, voice, rate, pitch, volume, lang } = (input ?? {}) as Partial<SpeakInput>;
   if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) throw invalid("text must be 1-2000 characters");
   if (![voice, rate, pitch, volume].every((v) => typeof v === "string")) throw invalid("voice, rate, pitch and volume are strings");
-  const prosody = { voice, rate, pitch, volume } as Prosody;
+  if (lang !== undefined && typeof lang !== "string") throw invalid("lang is a string");
+  const prosody = { voice, rate, pitch, volume, lang } as Prosody;
   if (isOfflineVoice(prosody.voice)) {
     // Offline voice: a WAV the panel decodes like Edge's MP3, without word timings.
     return serial(async () => {

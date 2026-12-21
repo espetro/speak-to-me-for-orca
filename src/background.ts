@@ -30,6 +30,8 @@ export type Prefs = {
   voice: string;
   /** Bot folder name -> the voice its replies are read in instead of `voice`. */
   botVoices?: Record<string, string>;
+  /** Language tag for the speech service ("auto" or unset lets the voice's own locale decide). */
+  lang?: string;
   rate: string;
   pitch: string;
   volume: string;
@@ -50,7 +52,7 @@ type Deps = {
   speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[]; format?: string }>;
   log: (message: string) => void;
   /** Speech without the panel's one-at-a-time queue, so pieces can be made side by side. */
-  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[]; format?: AudioFormat }>;
+  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string; lang?: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[]; format?: AudioFormat }>;
 };
 
 const TICK_MS = 1_000;
@@ -234,8 +236,8 @@ async function say(text: string) {
   const controller = new AbortController();
   reading = controller;
   try {
-    const { voice, rate, pitch, volume } = prefs;
-    const clip = await deps.speak({ text, voice, rate, pitch, volume }, controller.signal);
+    const { voice, rate, pitch, volume, lang } = prefs;
+    const clip = await deps.speak({ text, voice, rate, pitch, volume, lang }, controller.signal);
     const last = clip.boundaries.at(-1);
     await playOnce(Buffer.from(clip.audio, "base64"), last ? (last.offset + last.duration) / HNS + TAIL : undefined, controller.signal, (clip.format as AudioFormat) ?? "mp3");
   } catch {
@@ -576,10 +578,10 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   workerShown = { label: options.label ?? "", chat: options.chat };
   showSpeaking();
   const { signal } = controller;
-  const { rate, pitch, volume } = prefs;
+  const { rate, pitch, volume, lang } = prefs;
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
-  const prosody = { voice, rate, pitch, volume };
+  const prosody = { voice, rate, pitch, volume, lang };
   const make = async (t: string) => {
     try {
       return await deps!.synth(t, prosody);

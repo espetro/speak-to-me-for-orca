@@ -29,6 +29,8 @@ const defaults = {
   voice: "en-US-AvaMultilingualNeural",
   /** Bot folder name -> the voice for that bot's replies, instead of `voice`. */
   botVoices: {} as Record<string, string>,
+  /** Language tag for online voices ("" lets the voice's own locale decide). Offline voices ignore it. */
+  lang: "",
   /** Percent relative to the voice's normal speed. */
   rate: 0,
   /** Hz relative to the voice's normal pitch. */
@@ -265,10 +267,10 @@ function decodeBase64(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-async function make(text: string, { voice, rate, pitch, volume }: Settings, signal: AbortSignal): Promise<Clip> {
+async function make(text: string, { voice, rate, pitch, volume, lang }: Settings, signal: AbortSignal): Promise<Clip> {
   const { audio, boundaries } = await request<{ audio: string; boundaries: Boundary[] }>(
     "speak",
-    { text, voice, rate: signed(rate, "%"), pitch: signed(pitch, "Hz"), volume: signed(volume, "%") },
+    { text, voice, rate: signed(rate, "%"), pitch: signed(pitch, "Hz"), volume: signed(volume, "%"), ...(lang ? { lang } : {}) },
     { signal },
   );
   const buffer = await context.decodeAudioData(decodeBase64(audio));
@@ -678,6 +680,7 @@ async function pulse() {
         anywhere: settings.anywhere,
         voice: settings.voice,
         botVoices: settings.botVoices,
+        ...(settings.lang ? { lang: settings.lang } : {}),
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
         volume: signed(settings.volume, "%"),
@@ -828,6 +831,16 @@ function renderSettings() {
   renderFavourites();
   renderMuted();
   renderBotVoices();
+  renderLangs();
+}
+
+/** The languages on offer are the locales of the online voices listed; "" detects from the voice. */
+function renderLangs() {
+  const select = $<HTMLSelectElement>("lang");
+  const locales = [...new Set(voiceList.filter((v) => !isOffline(v)).map((v) => v.Locale))].sort((a, b) => localeName(a).localeCompare(localeName(b)));
+  const wanted = settings.lang && !locales.includes(settings.lang) ? [settings.lang, ...locales] : locales;
+  select.replaceChildren(new Option("Detect (the voice's language)", ""), ...wanted.map((l) => new Option(localeName(l), l)));
+  select.value = settings.lang;
 }
 
 $("presets").append(
@@ -876,6 +889,10 @@ $<HTMLInputElement>("rule-shortCode").addEventListener("change", (e) =>
 );
 ui.voice.addEventListener("change", () => {
   setSettings({ voice: ui.voice.value });
+  hear();
+});
+$<HTMLSelectElement>("lang").addEventListener("change", (e) => {
+  setSettings({ lang: (e.target as HTMLSelectElement).value });
   hear();
 });
 $("hear").addEventListener("click", () => hear(0));
@@ -1301,6 +1318,7 @@ function showVoices(voices: Voice[]) {
     if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
     else ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
   }
+  renderLangs();
   renderSettings();
 }
 
