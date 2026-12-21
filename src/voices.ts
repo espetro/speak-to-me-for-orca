@@ -14,11 +14,23 @@ export function engineOf(shortName: string): OfflineEngine | undefined {
   return OFFLINE_ENGINES.find((engine) => shortName.startsWith(`${engine}:`));
 }
 
+/** The panel's server-voice settings, carried in prefs so the worker can synthesize with them. */
+export type ServerConfig = { url?: string; key?: string; model?: string; voice?: string };
+
+/** A TTS server voice ("api:fastspeech"): any OpenAI-compatible endpoint the person points at. */
+export const API_VOICE = "api:";
+export const isApiVoice = (shortName: string) => shortName.startsWith(API_VOICE);
+
 /** "say:Alex" -> "Alex"; an Edge name comes back unchanged. */
 export const localName = (shortName: string) => {
+  if (isApiVoice(shortName)) return shortName.slice(API_VOICE.length);
   const engine = engineOf(shortName);
   return engine ? shortName.slice(engine.length + 1) : shortName;
 };
+
+/** Where text goes when read with a voice: Microsoft, this computer, or the person's own server. */
+export type VoiceClass = "edge" | "offline" | "server";
+export const voiceClass = (shortName: string): VoiceClass => (isApiVoice(shortName) ? "server" : isOfflineVoice(shortName) ? "offline" : "edge");
 
 /** The primary language subtag decides the match: picking "English (US)" keeps en-GB voices too. */
 export const sameLanguage = (locale: string, lang: string) => locale.split("-")[0]?.toLowerCase() === lang.split("-")[0]?.toLowerCase();

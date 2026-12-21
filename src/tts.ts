@@ -41,7 +41,7 @@ const CONFIG =
     },
   });
 
-export type Prosody = { voice: string; rate: string; pitch: string; volume: string; lang?: string };
+export type Prosody = { voice: string; rate: string; pitch: string; volume: string; lang?: string; server?: import("./voices.ts").ServerConfig };
 /** Times in 100-nanosecond units, as the service reports them. */
 export type Boundary = { offset: number; duration: number; text: string };
 /** `format` is the container `audio` is in; Edge always sends MP3, offline engines send WAV. */

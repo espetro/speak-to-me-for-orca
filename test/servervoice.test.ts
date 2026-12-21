@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { serverVoice, speechUrl } from "../src/servervoice.ts";
+import { isApiVoice, voiceClass } from "../src/voices.ts";
+
+test("speechUrl appends the endpoint unless it is already there", () => {
+  assert.equal(speechUrl("http://localhost:8080"), "http://localhost:8080/v1/audio/speech");
+  assert.equal(speechUrl("http://localhost:8080/"), "http://localhost:8080/v1/audio/speech");
+  assert.equal(speechUrl("http://localhost:8080/v1"), "http://localhost:8080/v1/audio/speech");
+  assert.equal(speechUrl("http://localhost:8080/v1/audio/speech"), "http://localhost:8080/v1/audio/speech");
+  assert.equal(speechUrl("https://api.openai.com/v1"), "https://api.openai.com/v1/audio/speech");
+});
+
+test("serverVoice appears only when the configuration can speak", () => {
+  assert.equal(serverVoice(undefined).length, 0);
+  assert.equal(serverVoice({ url: "", voice: "alloy" }).length, 0);
+  assert.equal(serverVoice({ url: "http://localhost:8080" }).length, 0);
+  assert.equal(serverVoice({ url: "http://localhost:8080", voice: "alloy" })[0]?.ShortName, "api:alloy");
+  assert.equal(serverVoice({ url: "http://localhost:8080", model: "tts-1" })[0]?.ShortName, "api:tts-1");
+});
+
+test("api voices are their own class, neither edge nor offline", () => {
+  assert.equal(isApiVoice("api:alloy"), true);
+  assert.equal(isApiVoice("say:Alex"), false);
+  assert.equal(voiceClass("api:alloy"), "server");
+  assert.equal(voiceClass("say:Alex"), "offline");
+  assert.equal(voiceClass("en-US-AvaNeural"), "edge");
+});
+
+test("serverSynthesize posts OpenAI-shaped JSON and reads the audio bytes", async (t) => {
+  const { serverSynthesize } = await import("../src/servervoice.ts");
+  const { createServer } = await import("node:http");
+  const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]);
+  const requests: { auth: string | undefined; body: string }[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      requests.push({ auth: req.headers.authorization as string | undefined, body });
+      res.writeHead(200, { "content-type": "audio/wav" });
+      res.end(wav);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as { port: number };
+  t.after(() => server.close());
+
+  const clip = await serverSynthesize("hi", {
+    voice: "api:alloy",
+    rate: "+10%",
+    server: { url: `http://localhost:${port}`, key: "k", model: "tts-1", voice: "alloy" },
+  } as never);
+  assert.deepEqual(new Uint8Array(clip.audio as unknown as ArrayBuffer), wav);
+  assert.equal(clip.format, "wav");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].auth, "Bearer k");
+  const sent = JSON.parse(requests[0].body);
+  assert.equal(sent.model, "tts-1");
+  assert.equal(sent.voice, "alloy");
+  assert.equal(sent.input, "hi");
+  assert.equal(sent.speed, 1.1);
+  assert.equal(sent.response_format, "wav");
+});
+
+test("serverSynthesize fails plainly on errors and bad configuration", async () => {
+  const { serverSynthesize } = await import("../src/servervoice.ts");
+  await assert.rejects(() => serverSynthesize("hi", { voice: "api:alloy", server: { url: "", voice: "alloy" } } as never), /set its address/);
+  await assert.rejects(() => serverSynthesize("hi", { voice: "api:alloy" } as never), /set its address/);
+  await assert.rejects(() => serverSynthesize("hi", { voice: "say:Alex", server: { url: "http://x", voice: "alloy" } } as never), /Not a server voice/);
+  await assert.rejects(() => serverSynthesize("hi", { voice: "api:alloy", server: { url: "http://localhost:1", voice: "alloy" } } as never));
+});

@@ -38,6 +38,18 @@
         <div id="favourites" class="favourites" role="group" aria-label="Favourite voices"></div>
         <div class="row"><label for="lang">Language</label><span class="select"><select id="lang"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span></div>
         <p class="help">Narrows the voice list to this language; online voices are also read in it. Detect shows every voice.</p>
+        <details id="server-box">
+          <summary>Server voice<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
+          <div class="more-body">
+            <p class="help">Any OpenAI-compatible TTS server (audio.cpp, openedai-speech, LocalAI, OpenAI itself). The voice appears in the list as soon as the address and a voice or model are set.</p>
+            <div class="row"><label for="api-url">Address</label><input id="api-url" type="text" placeholder="http://localhost:8080" spellcheck="false" /></div>
+            <div class="row"><label for="api-key">API key</label><input id="api-key" type="password" placeholder="(optional)" spellcheck="false" /></div>
+            <div class="row"><label for="api-model">Model</label><input id="api-model" type="text" placeholder="tts-1" spellcheck="false" /></div>
+            <div class="row"><label for="api-voice">Voice</label><input id="api-voice" type="text" placeholder="alloy" spellcheck="false" /></div>
+            <div class="row"><span></span><button id="api-test" type="button">Test the server voice</button></div>
+            <p id="api-status" class="help"></p>
+          </div>
+        </details>
         <div class="field">
           <div class="field-head"><label for="rate">Speed</label><output id="rate-out" for="rate"></output></div>
           <input id="rate" type="range" min="-50" max="100" step="5" />

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Server voices**: point Speak to Me at any OpenAI-compatible TTS server — [audio.cpp](https://github.com/0xShug0/audio.cpp), openedai-speech, LocalAI, a piper wrapper, OpenAI itself — in the voice settings (address, API key, model, voice). The voice appears as `api:<voice>` under "Your TTS server", and the Test button plays a sentence straight from the panel. Rate is passed as OpenAI `speed`; text is sent to that server and nowhere else.
 - Offline voices on every platform: macOS `say` (always installed), `espeak-ng`/`espeak` and `flite` when on PATH, `pocket-tts` and `sherpa-onnx` models when present, a custom engine via `SPEAK_TO_ME_TTS_CMD`/`TTS_CMD`, alongside the existing Windows SAPI voices. They appear in the same voice list under "On this computer (offline)" and never send text anywhere.
 - Reading is quieter by default: mid-turn notes are off unless "Notes too" is picked, and questions an agent asks are now read aloud once even after its reply was.
 - A **Language** setting for online voices (detect from the voice, or pick a locale); it fixes `xml:lang`, which was always `en-US`.

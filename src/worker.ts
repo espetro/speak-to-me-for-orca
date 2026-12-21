@@ -25,7 +25,8 @@ import { label } from "./keys.ts";
 import { fit, TEXT_MAX, TIP_MAX } from "./fit.ts";
 import { stopAnywhere, watchAnywhere } from "./globalkeys.ts";
 import { offlineSynthesize, offlineVoices } from "./engines.ts";
-import { isOfflineVoice } from "./voices.ts";
+import { isApiVoice, isOfflineVoice } from "./voices.ts";
+import { serverSynthesize, serverVoice } from "./servervoice.ts";
 
 // ---------- speech ----------
 
@@ -56,12 +57,20 @@ function invalid(message: string): Error {
   return Object.assign(new Error(message), { code: "invalid_params" });
 }
 
+let lastPrefs: bg.Prefs | undefined;
+
 export async function speak(input: unknown, signal?: AbortSignal) {
-  const { text, voice, rate, pitch, volume, lang } = (input ?? {}) as Partial<SpeakInput>;
+  const { text, voice, rate, pitch, volume, lang, server } = (input ?? {}) as Partial<SpeakInput>;
   if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) throw invalid("text must be 1-2000 characters");
   if (![voice, rate, pitch, volume].every((v) => typeof v === "string")) throw invalid("voice, rate, pitch and volume are strings");
   if (lang !== undefined && typeof lang !== "string") throw invalid("lang is a string");
-  const prosody = { voice, rate, pitch, volume, lang } as Prosody;
+  const prosody = { voice, rate, pitch, volume, lang, server } as Prosody;
+  if (isApiVoice(prosody.voice)) {
+    return serial(async () => {
+      const clip = await serverSynthesize(text, prosody, signal);
+      return { audio: Buffer.from(clip.audio).toString("base64"), boundaries: clip.boundaries, format: clip.format };
+    });
+  }
   if (isOfflineVoice(prosody.voice)) {
     // Offline voice: a WAV the panel decodes like Edge's MP3, without word timings.
     return serial(async () => {
@@ -216,8 +225,10 @@ const activate: Activate = (orca) => {
   orca.panels.handle("voices", async () => {
     const [edge, offline] = await Promise.allSettled([listVoices(), offlineVoices()]);
     const installed = offline.status === "fulfilled" ? offline.value : [];
-    if (edge.status === "fulfilled") return [...edge.value, ...installed];
-    if (installed.length) return installed;
+    const server = serverVoice(lastPrefs?.apiTts);
+    if (edge.status === "fulfilled") return [...edge.value, ...installed, ...server];
+    if (installed.length) return [...installed, ...server];
+    if (server.length) return server;
     throw edge.reason;
   });
   orca.panels.handle("conversations", async (input) => {
@@ -253,7 +264,12 @@ const activate: Activate = (orca) => {
     replies: (conversationId) => replies({ conversationId }),
     speak,
     log: (message) => orca.log(message),
-    synth: (text, prosody) => (isOfflineVoice(prosody.voice) ? offlineSynthesize(text, prosody as Prosody) : synthesize(text, prosody as Prosody)),
+    synth: (text, prosody) =>
+      isApiVoice(prosody.voice)
+        ? serverSynthesize(text, prosody as Prosody)
+        : isOfflineVoice(prosody.voice)
+          ? offlineSynthesize(text, prosody as Prosody)
+          : synthesize(text, prosody as Prosody),
   });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
   const latest = () => {
@@ -282,6 +298,7 @@ const activate: Activate = (orca) => {
     watchAnywhere(keys, (command) => actions[command]?.(), (line) => orca.log(line));
   };
   bg.watchPrefs((prefs) => {
+    lastPrefs = prefs;
     anywhereOn = prefs ? (prefs.anywhere ?? true) : false;
     anywhere();
   });

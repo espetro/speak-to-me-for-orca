@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { isOfflineVoice, localName, offeredVoices } from "../src/voices.ts";
+import { isApiVoice, isOfflineVoice, localName, offeredVoices } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -51,6 +51,8 @@ const defaults = {
   anywhere: true,
   /** Voice short names, in the order they were starred. */
   favourites: [] as string[],
+  /** The OpenAI-compatible TTS server behind "api:" voices; an empty url turns it off. */
+  apiTts: { url: "", key: "", model: "", voice: "" },
 };
 /** The voice's own speed, pitch and loudness. */
 const NEUTRAL = { rate: 0, pitch: 0, volume: 0 };
@@ -270,7 +272,7 @@ function decodeBase64(base64: string): ArrayBuffer {
 async function make(text: string, { voice, rate, pitch, volume, lang }: Settings, signal: AbortSignal): Promise<Clip> {
   const { audio, boundaries } = await request<{ audio: string; boundaries: Boundary[] }>(
     "speak",
-    { text, voice, rate: signed(rate, "%"), pitch: signed(pitch, "Hz"), volume: signed(volume, "%"), ...(lang ? { lang } : {}) },
+    { text, voice, rate: signed(rate, "%"), pitch: signed(pitch, "Hz"), volume: signed(volume, "%"), ...(lang ? { lang } : {}), server: settings.apiTts },
     { signal },
   );
   const buffer = await context.decodeAudioData(decodeBase64(audio));
@@ -683,6 +685,7 @@ async function pulse() {
         voice: settings.voice,
         botVoices: settings.botVoices,
         ...(settings.lang ? { lang: settings.lang } : {}),
+        apiTts: settings.apiTts,
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
         volume: signed(settings.volume, "%"),
@@ -823,7 +826,9 @@ function renderSettings() {
   syncVoices();
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
   const offline = isOfflineVoice(settings.voice);
-  $("voice-note").textContent = offline
+  if (isApiVoice(settings.voice)) {
+    $("voice-note").textContent = "Server voice: the text you hear is sent to your TTS server.";
+  } else $("voice-note").textContent = offline
     ? Object.values(settings.botVoices).some((voice) => !isOfflineVoice(voice))
       ? "Runs on this computer. Replies from bots with an online voice are sent to Microsoft."
       : "Runs on this computer. Nothing you hear is sent anywhere."
@@ -831,6 +836,10 @@ function renderSettings() {
   const pitch = $<HTMLInputElement>("pitch");
   pitch.disabled = offline;
   pitch.title = offline ? "This voice doesn't support pitch" : "";
+  $<HTMLInputElement>("api-url").value = settings.apiTts.url;
+  $<HTMLInputElement>("api-key").value = settings.apiTts.key;
+  $<HTMLInputElement>("api-model").value = settings.apiTts.model;
+  $<HTMLInputElement>("api-voice").value = settings.apiTts.voice;
   renderFavourites();
   renderMuted();
   renderBotVoices();
@@ -897,6 +906,39 @@ ui.voice.addEventListener("change", () => {
 $<HTMLSelectElement>("lang").addEventListener("change", (e) => {
   setSettings({ lang: (e.target as HTMLSelectElement).value });
   hear();
+});
+for (const [id, key] of [["api-url", "url"], ["api-key", "key"], ["api-model", "model"], ["api-voice", "voice"]] as const) {
+  $<HTMLInputElement>(id).addEventListener("change", (e) => {
+    setSettings({ apiTts: { ...settings.apiTts, [key]: (e.target as HTMLInputElement).value.trim() } });
+    paintedVoices = undefined;
+    renderSettings();
+  });
+}
+$<HTMLButtonElement>("api-test").addEventListener("click", async () => {
+  const name = settings.apiTts.voice.trim() || settings.apiTts.model.trim();
+  const status = $("api-status");
+  if (!settings.apiTts.url.trim() || !name) return void (status.textContent = "Set the address and a voice or model first.");
+  status.textContent = "Asking the server…";
+  const started = Date.now();
+  try {
+    context.resume();
+    const { audio } = await request<{ audio: string }>("speak", {
+      text: "This is your server voice.",
+      voice: `api:${name}`,
+      rate: signed(settings.rate, "%"),
+      pitch: signed(settings.pitch, "Hz"),
+      volume: signed(settings.volume, "%"),
+      server: settings.apiTts,
+    });
+    const buffer = await context.decodeAudioData(decodeBase64(audio));
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start();
+    status.textContent = `The server answered in ${((Date.now() - started) / 1000).toFixed(1)} s; it is playing now.`;
+  } catch (error) {
+    status.textContent = `The server voice failed: ${errorText(error)}`;
+  }
 });
 $("hear").addEventListener("click", () => hear(0));
 
@@ -1299,6 +1341,16 @@ const localeName = (locale: string) => {
 
 /** Windows' own voices, listed first. */
 const OFFLINE = "On this computer (offline)";
+/** The voice the configured TTS server offers. */
+const SERVER = "Your TTS server";
+
+/** The listed voices with the server voice for the current settings: the worker's copy can lag a pulse behind. */
+function withServerVoice(voices: Voice[]): Voice[] {
+  const without = voices.filter((v) => !isApiVoice(v.ShortName));
+  const name = settings.apiTts.voice.trim() || settings.apiTts.model.trim();
+  if (!settings.apiTts.url.trim() || !name) return without;
+  return [...without, { ShortName: `api:${name}`, Locale: "", Gender: "", FriendlyName: `${name} (server)` }];
+}
 
 /** A stored setting can be anything: a non-string language is no filter at all. */
 const langSetting = () => (typeof settings.lang === "string" ? settings.lang : "");
@@ -1312,8 +1364,8 @@ function syncVoices() {
   paintedVoices = voiceList;
   paintedLang = langSetting();
   // Filtering narrows what is offered; the saved voice always stays in the list and is never replaced.
-  const voices = offeredVoices(voiceList, paintedLang, settings.voice);
-  const groups = Map.groupBy(voices, (v) => (isOffline(v) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
+  const voices = offeredVoices(withServerVoice(voiceList), paintedLang, settings.voice);
+  const groups = Map.groupBy(voices, (v) => (isApiVoice(v.ShortName) ? SERVER : isOffline(v) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
   ui.voice.replaceChildren(
     ...[...groups]
       .sort(([a], [b]) => Number(b === OFFLINE) - Number(a === OFFLINE) || a.localeCompare(b))

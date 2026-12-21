@@ -13,7 +13,7 @@ import { createPlayer, playOnce, PlayerError, type AudioFormat, type Player } fr
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
-import { isOfflineVoice } from "./voices.ts";
+import { isOfflineVoice, voiceClass, type ServerConfig } from "./voices.ts";
 
 export type Prefs = {
   autoRead: boolean;
@@ -22,6 +22,8 @@ export type Prefs = {
   include: "answer" | "full";
   /** Read the agent's notes as it writes them, before the answer. Off unless turned on: answers and questions are enough for most. */
   notes?: boolean;
+  /** The TTS server the "api:" voices speak with, set in the panel. */
+  apiTts?: ServerConfig;
   rules: SpeechRules;
   /** Folder names of bots that are not read aloud. */
   mutedBots?: string[];
@@ -597,7 +599,7 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
   // The language overrides the global voice's language; a bot's own voice keeps its own.
-  const prosody = { voice, rate, pitch, volume, lang: voice === prefs.voice ? lang : undefined };
+  const prosody = { voice, rate, pitch, volume, lang: voice === prefs.voice ? lang : undefined, server: prefs.apiTts };
   const make = async (t: string) => {
     try {
       return await deps!.synth(t, prosody);
@@ -632,7 +634,10 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
     // The bot's own voice may be gone; nothing was heard yet, so the usual one reads it — but an
     // offline voice never becomes an online one, which would send the text out.
-    if (!signal.aborted && !stream && voice !== prefs.voice && !(isOfflineVoice(voice) && !isOfflineVoice(prefs.voice))) {
+    // A missing bot voice falls back to the usual one, but never onto a more exposed service:
+    // text meant for this computer or the person's server is never sent to Microsoft instead.
+    const EXPOSURE = { offline: 0, server: 1, edge: 2 };
+    if (!signal.aborted && !stream && voice !== prefs.voice && EXPOSURE[voiceClass(prefs.voice)] <= EXPOSURE[voiceClass(voice)]) {
       if (introducedNow) introduced.delete(reply.id);
       return read(reply, { ...options, voice: undefined });
     }

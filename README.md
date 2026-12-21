@@ -147,6 +147,8 @@ Offline voices are marked **On this computer (offline)** in the voice list. On a
 
 If your usual voice is offline but a bot has an online one, that bot's replies go to Microsoft.
 
+**Server voices.** In the voice settings you can point Speak to Me at any OpenAI-compatible TTS server — a local one like [audio.cpp](https://github.com/0xShug0/audio.cpp) or openedai-speech, or a hosted one like OpenAI's own API. Set the address, an optional API key, and a voice or model; the voice joins the list as `api:<voice>` under **Your TTS server**, and the Test button plays a sentence so you can check the setup in one click. The speed setting is sent as OpenAI `speed` (0.25–4). Text read in a server voice goes to that server only — a server voice never falls back to Microsoft, and online voices never fall back onto your server.
+
 ### What gets read
 
 <picture>
