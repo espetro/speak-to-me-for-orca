@@ -712,3 +712,49 @@ test("muted words stay muted in every script, and only whole words match", async
     mock.timers.reset();
   }
 });
+
+test("the language setting reaches the global voice but not a bot's own voice", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 30_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const ids = ["LG", "OG"];
+  const revisions = new Map(ids.map((id) => [id, "1"]));
+  const replies: Record<string, Reply[]> = { N: [], O: [] };
+  const prosodies: { voice: string; lang?: string }[] = [];
+  const logs: string[] = [];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id, home: id === "LG" ? join(homedir(), ".orca", "bots", "lang-bot") : undefined })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id.replace("chat:", "")],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: null, fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text, prosody) => (prosodies.push(prosody), new Promise(() => {})),
+    log: (m) => logs.push(m),
+  });
+  background.panelPulse(false, { ...(prefs as object), lang: "en-US", botVoices: { "lang-bot": "es-ES-ElviraNeural" } } as never);
+  try {
+    await background.setMuted(false); // a switch flipped in another test would keep everything silent
+    await run(2);
+    replies.LG = [reply("LG", "1")];
+    revisions.set("LG", "2");
+    await run(8);
+    const bot = prosodies.find((p) => p.voice === "es-ES-ElviraNeural");
+    assert.ok(bot, `the bot voice was used: ${JSON.stringify(prosodies)} logs: ${JSON.stringify(logs)}`);
+    assert.equal(bot!.lang, undefined);
+    background.stopReading(); // the mock speech never ends; let the next chat start
+    replies.OG = [reply("OG", "1")];
+    revisions.set("OG", "2");
+    await run(8);
+    const usual = prosodies.find((p) => p.voice === "en-US-AvaNeural");
+    assert.equal(usual?.lang, "en-US");
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});

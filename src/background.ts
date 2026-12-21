@@ -581,7 +581,8 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const { rate, pitch, volume, lang } = prefs;
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
-  const prosody = { voice, rate, pitch, volume, lang };
+  // The language overrides the global voice's language; a bot's own voice keeps its own.
+  const prosody = { voice, rate, pitch, volume, lang: voice === prefs.voice ? lang : undefined };
   const make = async (t: string) => {
     try {
       return await deps!.synth(t, prosody);

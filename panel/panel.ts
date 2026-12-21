@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { isOfflineVoice, localName } from "../src/voices.ts";
+import { isOfflineVoice, localName, offeredVoices } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -29,7 +29,7 @@ const defaults = {
   voice: "en-US-AvaMultilingualNeural",
   /** Bot folder name -> the voice for that bot's replies, instead of `voice`. */
   botVoices: {} as Record<string, string>,
-  /** Language tag for online voices ("" lets the voice's own locale decide). Offline voices ignore it. */
+  /** Language tag for online voices ("" lets the voice's own locale decide). Also filters the voice list; offline voices derive their language from the voice itself. */
   lang: "",
   /** Percent relative to the voice's normal speed. */
   rate: 0,
@@ -284,14 +284,16 @@ function clip(i: number): Promise<Clip> {
   const own = voiceFor(ownerBot);
   const voice = fellBack ? settings.voice : own;
   const { rate, pitch, volume } = settings;
-  const key = [voice, rate, pitch, volume, sentences[i].text].join("|");
+  // The language is the global voice's override: a bot with its own voice keeps that voice's language.
+  const lang = voice === settings.voice ? settings.lang : "";
+  const key = [voice, rate, pitch, volume, lang, sentences[i].text].join("|");
   let pending = cache.get(key);
   cache.delete(key);
   if (!pending) {
     const controller = new AbortController();
     const text = sentences[i].text;
     const mine = owner;
-    pending = make(text, { ...settings, voice }, controller.signal).catch(async (error) => {
+    pending = make(text, { ...settings, voice, lang }, controller.signal).catch(async (error) => {
       // An offline voice never turns into an online one: that would send the text out.
       if (voice === settings.voice || (isOfflineVoice(voice) && !isOfflineVoice(settings.voice)) || controller.signal.aborted) throw error;
       const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
@@ -773,7 +775,7 @@ function setSettings(patch: Partial<Settings>) {
   save("settings", settings);
   renderSettings();
   void pulse(); // the worker reads with these settings from here on
-  const audible = (["rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]) || voiceFor(ownerBot, before) !== voiceFor(ownerBot);
+  const audible = (["rate", "pitch", "volume"] as const).some((k) => before[k] !== settings[k]) || before.lang !== settings.lang || voiceFor(ownerBot, before) !== voiceFor(ownerBot);
   if (voiceFor(ownerBot, before) !== voiceFor(ownerBot) || before.voice !== settings.voice) fellBack = false;
   if (audible) cancel();
   if (audible && (state === "playing" || state === "loading")) play(index);
@@ -818,6 +820,7 @@ function renderSettings() {
   for (const key of RULE_SELECTS) $<HTMLSelectElement>(`rule-${key}`).value = settings.rules[key];
   $<HTMLInputElement>("rule-shortCode").checked = settings.rules.shortCode > 0;
   $<HTMLInputElement>("rule-shortCode").disabled = settings.rules.code !== "mention";
+  syncVoices();
   if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
   const offline = isOfflineVoice(settings.voice);
   $("voice-note").textContent = offline
@@ -834,10 +837,10 @@ function renderSettings() {
   renderLangs();
 }
 
-/** The languages on offer are the locales of the online voices listed; "" detects from the voice. */
+/** The languages on offer are the locales of every listed voice; "" detects from the voice. */
 function renderLangs() {
   const select = $<HTMLSelectElement>("lang");
-  const locales = [...new Set(voiceList.filter((v) => !isOffline(v)).map((v) => v.Locale))].sort((a, b) => localeName(a).localeCompare(localeName(b)));
+  const locales = [...new Set(voiceList.map((v) => v.Locale).filter(Boolean))].sort((a, b) => localeName(a).localeCompare(localeName(b)));
   const wanted = settings.lang && !locales.includes(settings.lang) ? [settings.lang, ...locales] : locales;
   select.replaceChildren(new Option("Detect (the voice's language)", ""), ...wanted.map((l) => new Option(localeName(l), l)));
   select.value = settings.lang;
@@ -1297,8 +1300,19 @@ const localeName = (locale: string) => {
 /** Windows' own voices, listed first. */
 const OFFLINE = "On this computer (offline)";
 
-function showVoices(voices: Voice[]) {
-  voiceList = voices;
+/** A stored setting can be anything: a non-string language is no filter at all. */
+const langSetting = () => (typeof settings.lang === "string" ? settings.lang : "");
+
+let paintedVoices: Voice[] | undefined;
+let paintedLang: string | undefined;
+
+/** Rebuild the voice select when the list or the language filter changed; renderSettings runs on every slider release. */
+function syncVoices() {
+  if (voiceList === paintedVoices && langSetting() === paintedLang) return;
+  paintedVoices = voiceList;
+  paintedLang = langSetting();
+  // Filtering narrows what is offered; the saved voice always stays in the list and is never replaced.
+  const voices = offeredVoices(voiceList, paintedLang, settings.voice);
   const groups = Map.groupBy(voices, (v) => (isOffline(v) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
   ui.voice.replaceChildren(
     ...[...groups]
@@ -1310,14 +1324,14 @@ function showVoices(voices: Voice[]) {
         return group;
       }),
   );
-  if (!voices.some((v) => v.ShortName === settings.voice)) {
-    // Replace it only with one of its own kind, and only when that kind was listed: offline voices keep the
-    // text on this computer, and the Edge ones are missing from the list when offline.
-    const local = isOfflineVoice(settings.voice);
-    const sameKind = voices.find((v) => isOffline(v) === local);
-    if (sameKind) setSettings({ voice: local ? sameKind.ShortName : defaults.voice });
-    else ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
-  }
+  if (!voices.some((v) => v.ShortName === settings.voice)) ui.voice.append(new Option(settings.voice, settings.voice));
+  if ([...ui.voice.options].some((o) => o.value === settings.voice)) ui.voice.value = settings.voice;
+}
+
+function showVoices(voices: Voice[]) {
+  voiceList = voices;
+  paintedVoices = undefined;
+  syncVoices();
   renderLangs();
   renderSettings();
 }

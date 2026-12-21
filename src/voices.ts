@@ -19,3 +19,16 @@ export const localName = (shortName: string) => {
   const engine = engineOf(shortName);
   return engine ? shortName.slice(engine.length + 1) : shortName;
 };
+
+/** The primary language subtag decides the match: picking "English (US)" keeps en-GB voices too. */
+export const sameLanguage = (locale: string, lang: string) => locale.split("-")[0]?.toLowerCase() === lang.split("-")[0]?.toLowerCase();
+
+/**
+ * The voices offered for a language filter: matches, plus voices with no known locale (flite,
+ * sherpa, custom — they cannot be ruled out), plus the current voice whatever its language.
+ * Filtering narrows what is offered; it never hides or replaces what the person already picked.
+ */
+export function offeredVoices<T extends { ShortName: string; Locale: string }>(voices: T[], lang: string, current: string): T[] {
+  if (!lang) return voices;
+  return voices.filter((v) => !v.Locale || sameLanguage(v.Locale, lang) || v.ShortName === current);
+}
