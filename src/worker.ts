@@ -44,7 +44,10 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * The service queues clients that send bursts, delaying every answer by seconds. Requests
- * therefore go out one at a time, whatever the panel asks for.
+ * therefore go out one at a time, whatever the panel asks for. Offline voices share this line.
+ * Server voices stay out of it: one request can take up to a minute while the server warms its
+ * model, and in the line that would hold Edge, offline voices and later server requests until the
+ * panel gave up on them.
  */
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(job: () => Promise<T>): Promise<T> => {
@@ -66,10 +69,9 @@ export async function speak(input: unknown, signal?: AbortSignal) {
   if (lang !== undefined && typeof lang !== "string") throw invalid("lang is a string");
   const prosody = { voice, rate, pitch, volume, lang, server } as Prosody;
   if (isApiVoice(prosody.voice)) {
-    return serial(async () => {
-      const clip = await serverSynthesize(text, prosody, signal);
-      return { audio: Buffer.from(clip.audio).toString("base64"), boundaries: clip.boundaries, format: clip.format };
-    });
+    // Not in the line: each server request runs as soon as it comes, with its own timeout.
+    const clip = await serverSynthesize(text, prosody, signal);
+    return { audio: Buffer.from(clip.audio).toString("base64"), boundaries: clip.boundaries, format: clip.format };
   }
   if (isOfflineVoice(prosody.voice)) {
     // Offline voice: a WAV the panel decodes like Edge's MP3, without word timings.
