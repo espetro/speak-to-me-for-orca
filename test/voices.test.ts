@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import type { ServerConfig } from "../src/voices.ts";
 
 // The worker loads the background reader, which keeps its settings in the temp folder.
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = mkdtempSync(join(tmpdir(), "speak-to-me-test-"));
@@ -219,7 +220,7 @@ test("with the voice box empty, a voice saved under the model used before is not
   t.after(() => http.close());
   const url = `http://localhost:${port}`;
   // Only a model was set ("api:kokoro" saved), then the panel changed the model.
-  const config = withModel({ url, model: "kokoro", voice: "" }, "kokoro-v2");
+  const config: ServerConfig = withModel({ url, model: "kokoro", voice: "" }, "kokoro-v2");
   assert.equal(config.model, "kokoro-v2");
   const say = (voice: string, server: object) => serverSynthesize("hi", { voice, rate: "+0%", server } as never);
   await say("api:kokoro", config);
