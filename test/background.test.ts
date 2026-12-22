@@ -1193,6 +1193,137 @@ test("a question answered while it waited is looked at again and not read", asyn
   }
 });
 
+/** A reply still waiting on the person, with these open questions (item id -> text), in order. */
+const asking = (chat: string, open: [string, string][]) =>
+  ({ ...reply(chat, "1"), done: false, ready: false, idle: false, answer: "", full: "", interrupts: open.map(([, text]) => text), interruptIds: open.map(([id]) => id) }) as Reply;
+
+test("a second question asked after the first was answered is read", () =>
+  oneChat("QC", 78_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer(asking("QC", [["q1", "First question?"]]));
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("First question")).length, 1);
+    background.stopReading();
+    // The person answers it; within the same reply the agent asks the next one.
+    answer(asking("QC", [["q2", "Second question?"]]));
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Second question")).length, 1, JSON.stringify(spoken));
+    assert.equal(spoken.filter((s) => s.includes("First question")).length, 1);
+  }));
+
+test("with the first question answered and two open, neither open one is skipped", () =>
+  oneChat("QD", 80_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer(asking("QD", [["q1", "Question one?"]]));
+    await run(4);
+    background.stopReading();
+    answer(asking("QD", [["q2", "Question two?"], ["q3", "Question three?"]]));
+    await run(4);
+    background.stopReading();
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Question one")).length, 1);
+    assert.equal(spoken.filter((s) => s.includes("Question two")).length, 1, JSON.stringify(spoken));
+    assert.equal(spoken.filter((s) => s.includes("Question three")).length, 1, JSON.stringify(spoken));
+  }));
+
+test("the same question asked twice is read twice", () =>
+  oneChat("QE", 82_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer(asking("QE", [["q1", "Shall I go on?"]]));
+    await run(4);
+    background.stopReading();
+    // Answered, then asked again in the same words.
+    answer(asking("QE", [["q2", "Shall I go on?"]]));
+    await run(4);
+    background.stopReading();
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 2, JSON.stringify(spoken));
+    // Two open at once in the same words: both are read.
+    answer(asking("QE", [["q2", "Shall I go on?"], ["q3", "Shall I go on?"]]));
+    await run(4);
+    background.stopReading();
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 3, JSON.stringify(spoken));
+  }));
+
+test("a question already read is not read again while it stays open", () =>
+  oneChat("QF", 84_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer(asking("QF", [["q1", "Alpha?"], ["q2", "Beta?"]]));
+    await run(4);
+    background.stopReading();
+    await run(4);
+    background.stopReading();
+    assert.equal(spoken.filter((s) => s.includes("Alpha")).length, 1);
+    assert.equal(spoken.filter((s) => s.includes("Beta")).length, 1);
+    // Seen again open on later revisions, also once the first is answered: nothing more is read.
+    answer(asking("QF", [["q1", "Alpha?"], ["q2", "Beta?"]]));
+    await run(4);
+    answer(asking("QF", [["q2", "Beta?"]]));
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Alpha")).length, 1, JSON.stringify(spoken));
+    assert.equal(spoken.filter((s) => s.includes("Beta")).length, 1, JSON.stringify(spoken));
+  }));
+
+test("questions from Orca's chat file: the next one is read after the first is answered", async () => {
+  const { DatabaseSync } = (await import("node:sqlite" as string)) as typeof import("node:sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "speak-to-me-chat-"));
+  const db = new DatabaseSync(join(dir, "agent-session-domain.db"));
+  db.exec(`CREATE TABLE journal_items (session_id TEXT, epoch TEXT, item_id TEXT, kind TEXT, message_role TEXT, assistant_prose INTEGER,
+    lifecycle_state TEXT, payload_json TEXT, hidden INTEGER, root INTEGER, sequence INTEGER, sequence_index INTEGER, ordinal INTEGER)`);
+  const add = db.prepare("INSERT INTO journal_items VALUES ('QS', 'e', ?, ?, ?, ?, ?, ?, 0, 1, ?, 0, 0)");
+  let n = 0;
+  const row = (id: string, kind: string, role: string | null, payload: object) => add.run(id, kind, role, 0, null, JSON.stringify(payload), ++n);
+  row("m1", "message", "user", { observedAt: 86_003_000, body: { blocks: [{ type: "text", text: "Go" }] } });
+  row("t1", "turn", null, { body: { state: "running" } });
+  const before = process.env.ORCA_USER_DATA_PATH;
+  process.env.ORCA_USER_DATA_PATH = dir;
+  const { replies: chatReplies } = await import("../src/sources/chat.ts");
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 86_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:QS", epoch: "e", title: "QS" }],
+    revisions: async () => new Map([["QS", String(n)]]),
+    chatReplies: (sid, epoch) => chatReplies(sid, epoch),
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:QS", fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+  try {
+    await run(2);
+    // Asked after the chat was first looked at, so it is new.
+    row("q1", "question", null, { body: { question: "Which colour?" } });
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Which colour")).length, 1, JSON.stringify(spoken));
+    background.stopReading();
+    // A choice is picked in Orca and the agent asks the next question in the same turn.
+    db.prepare("UPDATE journal_items SET payload_json = ? WHERE item_id = 'q1'").run(JSON.stringify({ body: { question: "Which colour?", state: "resolved" } }));
+    row("q2", "question", null, { body: { question: "Which size?" } });
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Which size")).length, 1, JSON.stringify(spoken));
+    assert.equal(spoken.filter((s) => s.includes("Which colour")).length, 1);
+  } finally {
+    background.stop();
+    mock.timers.reset();
+    db.close();
+    if (before === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = before;
+  }
+});
+
 test("skipping a reply also ends the speech still being made for it", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 76_000_000 });
   const run = async (seconds: number) => {

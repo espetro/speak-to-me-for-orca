@@ -41,6 +41,8 @@ test("a question already answered or cancelled is not among the reply's question
     const { replies } = await import("../src/sources/chat.ts");
     const [only] = await replies("S", "e");
     assert.deepEqual(only.interrupts, ["Still open?"]);
+    // Each question keeps its own item id, so the same words asked twice are still two questions.
+    assert.deepEqual(only.interruptIds, ["i4"]);
   } finally {
     if (before === undefined) delete process.env.ORCA_USER_DATA_PATH;
     else process.env.ORCA_USER_DATA_PATH = before;

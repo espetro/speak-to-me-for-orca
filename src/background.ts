@@ -388,6 +388,8 @@ type Queued = {
   note?: string;
   /** A question the agent is waiting on: read once, even after the reply itself was. */
   interrupt?: string;
+  /** Which of the reply's questions it is (see questionKeys). */
+  interruptKey?: string;
   asked?: number;
   /** How often the voice service failed on it. */
   failed?: number;
@@ -403,8 +405,25 @@ const RETRY_MS = 3_000;
 const VOICE_RETRY_MS = [5_000, 20_000];
 /** Reply id -> how many of its notes were queued, so each note is read once. */
 const notesQueued = new Map<string, number>();
-/** Reply id -> how many of its questions were queued, so each is read once. */
-const interruptsQueued = new Map<string, number>();
+/**
+ * Reply id -> the questions of it already queued, so each is read once. Not a count: an answered
+ * question leaves the reply's list, so the list can shrink while new questions are still to come.
+ */
+const interruptsQueued = new Map<string, Set<string>>();
+/**
+ * One key per open question of a reply, in order: its item id, else its words and how many times the
+ * same words came before it, so the same question asked twice is still read twice.
+ */
+function questionKeys(r: Reply): string[] {
+  const times = new Map<string, number>();
+  return (r.interrupts ?? []).map((text, i) => {
+    const id = r.interruptIds?.[i];
+    if (id) return `id:${id}`;
+    const n = times.get(text) ?? 0;
+    times.set(text, n + 1);
+    return `text:${n}:${text}`;
+  });
+}
 /** Replies already introduced with "From <bot>.", so their later parts don't repeat it. */
 const introduced = new Set<string>();
 /**
@@ -556,12 +575,16 @@ async function tick() {
         // A question is the agent waiting on the person: it is read even when the reply already was,
         // and even with notes off — unless the answer already says it.
         const interrupts = r.interrupts ?? [];
-        const hadI = interruptsQueued.get(r.id) ?? 0;
-        if (interrupts.length > hadI) {
-          interruptsQueued.set(r.id, interrupts.length);
-          if (!old && !r.fromAgent)
-            for (const interrupt of interrupts.slice(hadI))
-              if (!r.answer.includes(interrupt)) queue.push({ reply: r, chat, at: 0, since: Date.now(), interrupt });
+        const keys = questionKeys(r);
+        const hadI = interruptsQueued.get(r.id) ?? new Set<string>();
+        if (keys.some((key) => !hadI.has(key))) {
+          interruptsQueued.set(r.id, hadI);
+          keys.forEach((key, i) => {
+            if (hadI.has(key)) return;
+            hadI.add(key);
+            const interrupt = interrupts[i];
+            if (!old && !r.fromAgent && !r.answer.includes(interrupt)) queue.push({ reply: r, chat, at: 0, since: Date.now(), interrupt, interruptKey: key });
+          });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
@@ -583,7 +606,7 @@ async function tick() {
     const next = (prefs.questionsFirst ? queue.find((q) => q.interrupt && readyToRead(q)) : undefined) ?? queue.find(readyToRead);
     if (!next || (!(next.note || next.interrupt) && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;
-    const { reply: queued, chat, note, interrupt } = next;
+    const { reply: queued, chat, note, interrupt, interruptKey } = next;
     // It stays in the queue until every lookup has worked, so a failed one is tried again.
     const remove = () => {
       if (queue.includes(next)) queue.splice(queue.indexOf(next), 1);
@@ -609,7 +632,7 @@ async function tick() {
     } else if (interrupt) {
       // Answered or cancelled while it waited (a choice picked in Orca): looked at again right before it is read.
       const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
-      if (!now?.interrupts?.includes(interrupt)) return void remove();
+      if (!now || !questionKeys(now).includes(interruptKey ?? "")) return void remove();
     }
     const { conversationId } = await deps.pulse(prefs.wanted);
     const wroteAgain = (await deps.lastAsked(sid)) > asked;

@@ -45,6 +45,8 @@ export type Reply = {
   notes?: string[];
   /** Orca chats only: questions the agent asked and is waiting on, in order; each is read once. */
   interrupts?: string[];
+  /** Orca chats only: each question's own item id, in the same order, so one asked twice in the same words is still two. */
+  interruptIds?: string[];
 };
 
 /** Agents coordinating through Orca answer each other with this when there is nothing to say. */
