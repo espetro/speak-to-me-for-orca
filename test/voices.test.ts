@@ -49,6 +49,7 @@ const sonia = { ShortName: "en-GB-SoniaNeural", Locale: "en-GB", Gender: "Female
 const david = { ShortName: "win:Microsoft David Desktop", Locale: "en-US", Gender: "", Offline: true };
 const zira = { ShortName: "win:Microsoft Zira Desktop", Locale: "en-US", Gender: "", Offline: true };
 const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
+const server = { ShortName: "api:alloy", Locale: "", Gender: "", FriendlyName: "alloy (server)" };
 
 // ---------- F1: a voice list that came only in part ----------
 
@@ -122,4 +123,27 @@ test("a voice hidden by a failed list is not swapped; a voice really gone still 
   // An Edge voice not in the saved online list, read while Microsoft could not be reached.
   assert.equal(replacementVoice([sonia, ava], "en-US-JennyNeural", "", [], ["edge"]), undefined);
   assert.equal(replacementVoice([sonia, ava], "en-US-JennyNeural", "", [], []), ava.ShortName);
+});
+
+// ---------- F2: which list the warning names ----------
+
+test("the voice list warning names the list that did not come, and only for the voice in use", async () => {
+  const { freshVoices, VOICES_WARNING } = await import("../src/voices.ts");
+  // A server voice: no word about the online or this computer's voices, whatever failed.
+  assert.equal(freshVoices([alex], [], server.ShortName).warn, false);
+  assert.equal(freshVoices([alex], [], server.ShortName, ["edge", "say"]).warn, false);
+  assert.equal(freshVoices([ava], [], server.ShortName, ["win"]).warn, false);
+  // This computer's list failed for a voice of this computer: it is named, not the online voices.
+  const local = freshVoices([ava], [], david.ShortName, ["win"]);
+  assert.equal(local.warn, true);
+  assert.equal(local.missing, "offline");
+  assert.match(VOICES_WARNING.offline, /this computer/);
+  assert.doesNotMatch(VOICES_WARNING.offline, /online/i);
+  // The online list failed for an online voice: the online voices are named.
+  const online = freshVoices([alex], [ava], ava.ShortName, ["edge"]);
+  assert.equal(online.missing, "edge");
+  assert.match(VOICES_WARNING.edge, /online voices/);
+  // A list the voice in use does not come from: no word.
+  assert.equal(freshVoices([ava, alex], [], ava.ShortName, ["win"]).warn, false);
+  assert.equal(freshVoices([alex], [ava], alex.ShortName, ["edge"]).warn, false);
 });

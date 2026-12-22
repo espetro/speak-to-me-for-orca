@@ -60,11 +60,12 @@ export function offeredVoices<T extends { ShortName: string; Locale: string }>(v
  * list came, so the saved online voices are kept with them and `complete` is false, to ask again next
  * time. The same for an engine of this computer whose list failed (`failed`, from the worker: "edge"
  * or an engine such as "win"): its saved voices are kept, since a failed list is not an empty one.
- * `warn` says the panel tells the person the online voices could not be loaded: when an online
- * voice is in use and its list did not come this time (it reads from the saved copy), or when the
- * voice in use has none of its kind in the list, server voices left out.
+ * `warn` says the panel tells the person a list could not be loaded, and `missing` which one, only for the
+ * voice in use: an online voice whose list did not come this time (it reads from the saved copy), a voice
+ * of this computer whose engine's list failed, or a voice with none of its kind in the list. A server
+ * voice is never told about the other lists: it is made from the panel's settings, not asked for.
  */
-export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(fetched: T[], saved: T[], current: string, failed: readonly string[] = []): { voices: T[]; complete: boolean; warn: boolean } {
+export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(fetched: T[], saved: T[], current: string, failed: readonly string[] = []): { voices: T[]; complete: boolean; warn: boolean; missing?: "edge" | "offline" } {
   const offline = (v: T) => v.Offline === true || isOfflineVoice(v.ShortName);
   const online = (v: T) => !offline(v) && !isApiVoice(v.ShortName);
   const onlineCame = !failed.includes("edge") && (!fetched.length || fetched.some(online));
@@ -73,9 +74,21 @@ export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(
   const keep = (test: (v: T) => boolean) => saved.filter((v) => test(v) && !listed.has(v.ShortName));
   const complete = onlineCame && !failed.some((list) => list !== "edge");
   const voices = [...(onlineCame ? [] : keep(online)), ...fetched, ...keep(failedEngine)];
-  const warn = (!onlineCame && voiceClass(current) === "edge") || !voices.some((v) => !isApiVoice(v.ShortName) && offline(v) === isOfflineVoice(current));
-  return { voices, complete, warn };
+  const kind = voiceClass(current);
+  const missing =
+    kind === "edge" && (!onlineCame || !voices.some(online))
+      ? "edge"
+      : kind === "offline" && (failed.includes(engineOf(current) ?? "") || !voices.some(offline))
+        ? "offline"
+        : undefined;
+  return { voices, complete, warn: missing !== undefined, missing };
 }
+
+/** What the panel says when a list in `missing` above did not come. */
+export const VOICES_WARNING: Record<"edge" | "offline", string> = {
+  edge: "Could not load the online voices. The offline ones work without a connection.",
+  offline: "Could not load the voices on this computer. They are asked for again next time.",
+};
 
 /**
  * The voice put in place of the saved one when it is gone from the list (a Windows or say voice that

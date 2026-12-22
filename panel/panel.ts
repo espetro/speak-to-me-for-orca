@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices, replacementVoice } from "../src/voices.ts";
+import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices, replacementVoice, VOICES_WARNING } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -1426,11 +1426,11 @@ async function loadVoices() {
   try {
     // A list that did not come (the online service unreachable, an engine of this computer failing): keep its saved voices, and ask again next time (at: 0).
     const answer = await request<{ voices: Voice[]; failed: string[] }>("voices");
-    const { voices, complete, warn } = freshVoices(answer.voices, cached?.voices ?? [], settings.voice, answer.failed);
+    const { voices, complete, missing } = freshVoices(answer.voices, cached?.voices ?? [], settings.voice, answer.failed);
     failedVoices = answer.failed;
     save("voices2", { at: complete ? Date.now() : 0, voices, failed: answer.failed });
     showVoices(voices);
-    if (warn) setStatus("Could not load the online voices. The offline ones work without a connection.", true);
+    if (missing) setStatus(VOICES_WARNING[missing], true);
   } catch (error) {
     if (cached) return;
     ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
