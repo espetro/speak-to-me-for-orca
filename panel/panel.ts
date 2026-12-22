@@ -1378,6 +1378,8 @@ const langSetting = () => (typeof settings.lang === "string" ? settings.lang : "
 
 /** The voice list saved before this load: where a gone voice's language is found when its name does not say it. */
 let savedVoices: Voice[] = [];
+/** The lists that did not come with it ("edge", "win"…): their voices are hidden, not gone. */
+let failedVoices: string[] = [];
 let paintedVoices: Voice[] | undefined;
 let paintedLang: string | undefined;
 
@@ -1386,7 +1388,7 @@ function syncVoices() {
   if (voiceList === paintedVoices && langSetting() === paintedLang) return;
   // The saved voice is gone (removed, or dropped by Microsoft): one of its own class reads instead, or every
   // reading would fail. Judged on the whole list, so the language filter never swaps it; setSettings paints.
-  const instead = replacementVoice(withServerVoice(voiceList), settings.voice, langSetting(), savedVoices);
+  const instead = replacementVoice(withServerVoice(voiceList), settings.voice, langSetting(), savedVoices, failedVoices);
   if (instead) return setSettings({ voice: instead });
   paintedVoices = voiceList;
   paintedLang = langSetting();
@@ -1416,14 +1418,17 @@ function showVoices(voices: Voice[]) {
 }
 
 async function loadVoices() {
-  const cached = load<{ at: number; voices: Voice[] } | null>("voices2", null);
+  const cached = load<{ at: number; voices: Voice[]; failed?: string[] } | null>("voices2", null);
   savedVoices = cached?.voices ?? [];
+  failedVoices = cached?.failed ?? [];
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
-    // Only offline and server voices came back: the online service is unreachable. Keep the saved online ones with them, and ask again next time (at: 0).
-    const { voices, complete, warn } = freshVoices(await request<Voice[]>("voices"), cached?.voices ?? [], settings.voice);
-    save("voices2", { at: complete ? Date.now() : 0, voices });
+    // A list that did not come (the online service unreachable, an engine of this computer failing): keep its saved voices, and ask again next time (at: 0).
+    const answer = await request<{ voices: Voice[]; failed: string[] }>("voices");
+    const { voices, complete, warn } = freshVoices(answer.voices, cached?.voices ?? [], settings.voice, answer.failed);
+    failedVoices = answer.failed;
+    save("voices2", { at: complete ? Date.now() : 0, voices, failed: answer.failed });
     showVoices(voices);
     if (warn) setStatus("Could not load the online voices. The offline ones work without a connection.", true);
   } catch (error) {

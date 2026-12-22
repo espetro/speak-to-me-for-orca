@@ -41,7 +41,11 @@ export function windowsVoices(): Promise<WindowsVoice[]> {
         FriendlyName: v.Name.replace(/^Microsoft /, ""),
       }));
     })
-    .catch(() => ((listed = undefined), []));
+    .catch((error) => {
+      // A failed list is not an empty one: the panel keeps the saved Windows voices and asks again.
+      listed = undefined;
+      throw error;
+    });
   return listed;
 }
 

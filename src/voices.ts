@@ -58,16 +58,22 @@ export function offeredVoices<T extends { ShortName: string; Locale: string }>(v
  * The voice list after asking the worker, with the copy saved before. Without Microsoft's list (no
  * connection) only offline and server voices come back: a server voice is no sign that the online
  * list came, so the saved online voices are kept with them and `complete` is false, to ask again next
- * time. `warn` says the panel tells the person the online voices could not be loaded: when an online
+ * time. The same for an engine of this computer whose list failed (`failed`, from the worker: "edge"
+ * or an engine such as "win"): its saved voices are kept, since a failed list is not an empty one.
+ * `warn` says the panel tells the person the online voices could not be loaded: when an online
  * voice is in use and its list did not come this time (it reads from the saved copy), or when the
  * voice in use has none of its kind in the list, server voices left out.
  */
-export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(fetched: T[], saved: T[], current: string): { voices: T[]; complete: boolean; warn: boolean } {
+export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(fetched: T[], saved: T[], current: string, failed: readonly string[] = []): { voices: T[]; complete: boolean; warn: boolean } {
   const offline = (v: T) => v.Offline === true || isOfflineVoice(v.ShortName);
   const online = (v: T) => !offline(v) && !isApiVoice(v.ShortName);
-  const complete = !fetched.length || fetched.some(online);
-  const voices = complete ? fetched : [...saved.filter(online), ...fetched];
-  const warn = (!complete && voiceClass(current) === "edge") || !voices.some((v) => !isApiVoice(v.ShortName) && offline(v) === isOfflineVoice(current));
+  const onlineCame = !failed.includes("edge") && (!fetched.length || fetched.some(online));
+  const failedEngine = (v: T) => offline(v) && failed.some((engine) => engine === engineOf(v.ShortName));
+  const listed = new Set(fetched.map((v) => v.ShortName));
+  const keep = (test: (v: T) => boolean) => saved.filter((v) => test(v) && !listed.has(v.ShortName));
+  const complete = onlineCame && !failed.some((list) => list !== "edge");
+  const voices = [...(onlineCame ? [] : keep(online)), ...fetched, ...keep(failedEngine)];
+  const warn = (!onlineCame && voiceClass(current) === "edge") || !voices.some((v) => !isApiVoice(v.ShortName) && offline(v) === isOfflineVoice(current));
   return { voices, complete, warn };
 }
 
@@ -83,11 +89,15 @@ export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(
  * `saved`, the list saved before; when neither tells, the language filter stands in for it. With no
  * language to go by, or none of it listed, nothing changes: the panel shows the saved id and reading
  * with it fails plainly, rather than the first voice of the list (Afrikaans for Edge) being saved.
+ *
+ * `failed` names the lists that did not come this time ("edge", or an engine such as "win"): a voice of
+ * one of them is hidden by the failure, not gone, so it is kept.
  */
-export function replacementVoice<T extends { ShortName: string; Locale: string; Offline?: boolean }>(voices: T[], current: string, lang = "", saved: T[] = []): string | undefined {
+export function replacementVoice<T extends { ShortName: string; Locale: string; Offline?: boolean }>(voices: T[], current: string, lang = "", saved: T[] = [], failed: readonly string[] = []): string | undefined {
   if (voices.some((v) => v.ShortName === current)) return undefined;
   const wanted = voiceClass(current);
   if (wanted === "server") return undefined;
+  if (failed.includes(wanted === "edge" ? "edge" : (engineOf(current) ?? ""))) return undefined;
   const classOf = (v: T): VoiceClass => (isApiVoice(v.ShortName) ? "server" : v.Offline === true || isOfflineVoice(v.ShortName) ? "offline" : "edge");
   const same = voices.filter((v) => classOf(v) === wanted);
   const engine = engineOf(current);

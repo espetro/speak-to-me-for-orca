@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { test } from "node:test";
+
+// The worker loads the background reader, which keeps its settings in the temp folder.
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = mkdtempSync(join(tmpdir(), "speak-to-me-test-"));
+delete process.env.SPEAK_TO_ME_TTS_CMD;
+delete process.env.TTS_CMD;
+
+// Stand-in programs are shell scripts.
+const posix = { skip: process.platform === "win32" && "the stand-ins are shell scripts" };
+
+/** A folder of stand-in programs, each a shell script. */
+function programs(scripts: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "speak-to-me-bin-"));
+  for (const [name, body] of Object.entries(scripts)) {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  return dir;
+}
+
+/** Runs `work` with these environment variables, then puts them back. */
+async function withEnv(env: Record<string, string | undefined>, work: () => Promise<void>) {
+  const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(env)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+  try {
+    await work();
+  } finally {
+    for (const [key, value] of Object.entries(before)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+  }
+}
+
+/** Runs `work` as if on another system: the engines ask process.platform on every list. */
+async function asPlatform(platform: NodeJS.Platform, work: () => Promise<void>) {
+  const real = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...real, value: platform });
+  try {
+    await work();
+  } finally {
+    Object.defineProperty(process, "platform", real);
+  }
+}
+
+const ava = { ShortName: "en-US-AvaNeural", Locale: "en-US", Gender: "Female" };
+const sonia = { ShortName: "en-GB-SoniaNeural", Locale: "en-GB", Gender: "Female" };
+const david = { ShortName: "win:Microsoft David Desktop", Locale: "en-US", Gender: "", Offline: true };
+const zira = { ShortName: "win:Microsoft Zira Desktop", Locale: "en-US", Gender: "", Offline: true };
+const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
+
+// ---------- F1: a voice list that came only in part ----------
+
+test("an engine whose voice list fails is told apart from one that is not installed", posix, async () => {
+  const { offlineVoices } = await import("../src/engines.ts");
+  const empty = mkdtempSync(join(tmpdir(), "speak-to-me-bin-"));
+  // flite is there but its listing fails; Windows' PowerShell is there but its listing fails.
+  const failing = programs({ flite: "exit 3", "powershell.exe": "echo broken >&2; exit 1" });
+  await withEnv({ PATH: `${failing}${delimiter}${empty}` }, async () => {
+    const { voices, failed } = await offlineVoices();
+    assert.ok(Array.isArray(voices));
+    assert.deepEqual(failed, ["flite"]);
+    await asPlatform("win32", async () => {
+      assert.deepEqual((await offlineVoices()).failed, ["win", "flite"]);
+    });
+  });
+  // Not installed at all: an empty list, and nothing failed.
+  await withEnv({ PATH: empty }, async () => {
+    const { voices, failed } = await offlineVoices();
+    assert.deepEqual(voices, []);
+    assert.deepEqual(failed, []);
+  });
+});
+
+test("the worker answers the voices with the lists that did not come", posix, async () => {
+  const { net } = await import("../src/tts.ts");
+  const { voices } = await import("../src/worker.ts");
+  const empty = mkdtempSync(join(tmpdir(), "speak-to-me-bin-"));
+  const failing = programs({ flite: "exit 3" });
+  const realFetch = net.fetch;
+  try {
+    // Microsoft unreachable and flite's listing failing; the custom command still lists its voice.
+    net.fetch = (async () => {
+      throw new Error("offline");
+    }) as typeof fetch;
+    await withEnv({ PATH: `${failing}${delimiter}${empty}`, SPEAK_TO_ME_TTS_CMD: "piper {out}" }, async () => {
+      const answer = await voices();
+      assert.deepEqual(answer.voices.map((v) => v.ShortName), ["custom:default"]);
+      assert.deepEqual(answer.failed, ["edge", "flite"]);
+    });
+    // Everything came: nothing failed.
+    net.fetch = (async () => new Response(JSON.stringify([ava]))) as typeof fetch;
+    await withEnv({ PATH: empty }, async () => {
+      const answer = await voices();
+      assert.deepEqual(answer.voices.map((v) => v.ShortName), [ava.ShortName]);
+      assert.deepEqual(answer.failed, []);
+    });
+  } finally {
+    net.fetch = realFetch;
+  }
+});
+
+test("a list with an offline engine missing is not saved as whole, and keeps that engine's saved voices", async () => {
+  const { freshVoices } = await import("../src/voices.ts");
+  // The Windows list failed this time; Edge and say came.
+  const partial = freshVoices([ava, alex], [ava, david, alex], david.ShortName, ["win"]);
+  assert.equal(partial.complete, false, "asked for again next time");
+  assert.ok(partial.voices.some((v) => v.ShortName === david.ShortName), "the saved Windows voice stays listed");
+  // The same list with nothing failed: whole, and the Windows voice is really gone (no engine there).
+  const whole = freshVoices([ava, alex], [ava, david, alex], david.ShortName, []);
+  assert.equal(whole.complete, true);
+  assert.ok(!whole.voices.some((v) => v.ShortName === david.ShortName));
+});
+
+test("a voice hidden by a failed list is not swapped; a voice really gone still is", async () => {
+  const { replacementVoice } = await import("../src/voices.ts");
+  const saved = [david];
+  assert.equal(replacementVoice([ava, zira], david.ShortName, "", saved, ["win"]), undefined, "the Windows list failed: David is kept");
+  assert.equal(replacementVoice([ava, zira], david.ShortName, "", saved, ["say"]), zira.ShortName, "another engine failed: David is gone");
+  assert.equal(replacementVoice([ava, zira], david.ShortName, "", saved, []), zira.ShortName, "the list came: David is gone");
+  // An Edge voice not in the saved online list, read while Microsoft could not be reached.
+  assert.equal(replacementVoice([sonia, ava], "en-US-JennyNeural", "", [], ["edge"]), undefined);
+  assert.equal(replacementVoice([sonia, ava], "en-US-JennyNeural", "", [], []), ava.ShortName);
+});

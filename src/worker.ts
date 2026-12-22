@@ -11,7 +11,7 @@
 import { unwatchFile, watchFile } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { Activate } from "orca/worker";
-import { close, listVoices, synthesize, type Prosody } from "./tts.ts";
+import { close, listVoices, synthesize, type Prosody, type Voice } from "./tts.ts";
 import * as chat from "./sources/chat.ts";
 import { openChat } from "./openchat.ts";
 import * as terminal from "./sources/transcripts.ts";
@@ -25,7 +25,7 @@ import { label } from "./keys.ts";
 import { fit, TEXT_MAX, TIP_MAX } from "./fit.ts";
 import { stopAnywhere, watchAnywhere } from "./globalkeys.ts";
 import { offlineSynthesize, offlineVoices } from "./engines.ts";
-import { isApiVoice, isOfflineVoice } from "./voices.ts";
+import { isApiVoice, isOfflineVoice, OFFLINE_ENGINES } from "./voices.ts";
 import { serverSynthesize, serverVoice } from "./servervoice.ts";
 
 // ---------- speech ----------
@@ -105,6 +105,22 @@ export const synth = (text: string, prosody: Prosody, signal?: AbortSignal) =>
     : isOfflineVoice(prosody.voice)
       ? offlineSynthesize(text, prosody as Prosody, signal)
       : synthesize(text, prosody as Prosody);
+
+/**
+ * Edge voices, then every offline engine this machine has ("win:", "say:", "pocket:", "sherpa:"), then the
+ * server voice. Without a connection the offline ones still load. `failed` names the lists that did not
+ * come this time ("edge", or an engine such as "win"), so the panel can tell a list that came only in
+ * part from a whole one.
+ */
+export async function voices(): Promise<{ voices: Voice[]; failed: string[] }> {
+  const [edge, offline] = await Promise.allSettled([listVoices(), offlineVoices()]);
+  const installed = offline.status === "fulfilled" ? offline.value.voices : [];
+  const failed = [...(edge.status === "rejected" ? ["edge"] : []), ...(offline.status === "fulfilled" ? offline.value.failed : OFFLINE_ENGINES)];
+  const server = serverVoice(lastPrefs?.apiTts);
+  if (edge.status === "fulfilled") return { voices: [...edge.value, ...installed, ...server], failed };
+  if (installed.length || server.length) return { voices: [...installed, ...server], failed };
+  throw edge.reason;
+}
 
 // ---------- replies ----------
 
@@ -233,17 +249,7 @@ function guard() {
 const activate: Activate = (orca) => {
   guard();
   orca.panels.handle("speak", (input, { signal }) => speak(input, signal));
-  // Edge voices, then every offline engine this machine has ("win:", "say:", "pocket:", "sherpa:").
-  // Without a connection the offline ones still load.
-  orca.panels.handle("voices", async () => {
-    const [edge, offline] = await Promise.allSettled([listVoices(), offlineVoices()]);
-    const installed = offline.status === "fulfilled" ? offline.value : [];
-    const server = serverVoice(lastPrefs?.apiTts);
-    if (edge.status === "fulfilled") return [...edge.value, ...installed, ...server];
-    if (installed.length) return [...installed, ...server];
-    if (server.length) return server;
-    throw edge.reason;
-  });
+  orca.panels.handle("voices", () => voices());
   orca.panels.handle("conversations", async (input) => {
     const { force = false } = (input ?? {}) as { force?: boolean };
     return { ...(await list(force)), engine: await engine() };

@@ -28,6 +28,7 @@ import { promisify } from "node:util";
 import { bcp47 } from "./lang.ts";
 import { isWindowsVoice, windowsSynthesize, windowsVoices } from "./winvoice.ts";
 import type { Clip, Prosody, Voice } from "./tts.ts";
+import type { OfflineEngine } from "./voices.ts";
 
 const run = promisify(execFile);
 
@@ -120,7 +121,10 @@ export function sayVoices(): Promise<Voice[]> {
   if (process.platform !== "darwin") return Promise.resolve([]);
   sayListed ??= run("say", ["-v", "?"], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 })
     .then(({ stdout }) => parseSayVoices(stdout))
-    .catch(() => ((sayListed = undefined), []));
+    .catch((error) => {
+      sayListed = undefined;
+      throw error;
+    });
   return sayListed;
 }
 
@@ -309,7 +313,10 @@ export function espeakVoices(): Promise<Voice[]> {
     if (!bin) return ((espeakListed = undefined), []);
     return run(bin, ["--voices"], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 })
       .then(({ stdout }) => parseEspeakVoices(stdout))
-      .catch(() => ((espeakListed = undefined), []));
+      .catch((error) => {
+        espeakListed = undefined;
+        throw error;
+      });
   });
   return espeakListed;
 }
@@ -336,7 +343,12 @@ export function fliteVoices(): Promise<Voice[]> {
         (name): Voice => ({ ShortName: FLITE + name, Locale: "", Gender: "", FriendlyName: name }),
       );
     })
-    .catch(() => ((fliteListed = undefined), []));
+    .catch((error) => {
+      fliteListed = undefined;
+      // Not installed is an empty list; a flite that is there but fails to list is a failure.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    });
   return fliteListed;
 }
 
@@ -419,10 +431,19 @@ async function customSynthesize(text: string, prosody: Prosody, signal?: AbortSi
 
 // ---------- the front door ----------
 
-/** Every offline voice on this machine, each marked so the panel can keep them out of the online group. */
-export async function offlineVoices(): Promise<Voice[]> {
-  const lists = await Promise.all([windowsVoices(), sayVoices(), pocketVoices(), sherpaVoices(), espeakVoices(), fliteVoices(), customVoices()]);
-  return lists.flat().map((v) => ({ ...v, Offline: true }));
+/**
+ * Every offline voice on this machine, each marked so the panel can keep them out of the online group,
+ * and the engines whose list failed this time. An engine that is not installed lists nothing and has
+ * not failed; one that failed may still have voices, so the panel neither saves the list as whole nor
+ * takes its voices for gone.
+ */
+export async function offlineVoices(): Promise<{ voices: Voice[]; failed: OfflineEngine[] }> {
+  const engines: OfflineEngine[] = ["win", "say", "pocket", "sherpa", "espeak", "flite", "custom"];
+  const lists = await Promise.allSettled([windowsVoices(), sayVoices(), pocketVoices(), sherpaVoices(), espeakVoices(), fliteVoices(), customVoices()]);
+  return {
+    voices: lists.flatMap((list) => (list.status === "fulfilled" ? list.value : [])).map((v) => ({ ...v, Offline: true })),
+    failed: engines.filter((_, i) => lists[i].status === "rejected"),
+  };
 }
 
 /** `isWindowsVoice` is kept for callers that only knew about SAPI; prefer this. */
