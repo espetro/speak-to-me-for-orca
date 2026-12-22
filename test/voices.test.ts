@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -43,6 +44,10 @@ async function asPlatform(platform: NodeJS.Platform, work: () => Promise<void>) 
     Object.defineProperty(process, "platform", real);
   }
 }
+
+const waitFor = async (ok: () => boolean, ms = 5_000) => {
+  for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 20));
+};
 
 const ava = { ShortName: "en-US-AvaNeural", Locale: "en-US", Gender: "Female" };
 const sonia = { ShortName: "en-GB-SoniaNeural", Locale: "en-GB", Gender: "Female" };
@@ -146,4 +151,49 @@ test("the voice list warning names the list that did not come, and only for the 
   // A list the voice in use does not come from: no word.
   assert.equal(freshVoices([ava, alex], [], ava.ShortName, ["win"]).warn, false);
   assert.equal(freshVoices([alex], [ava], alex.ShortName, ["edge"]).warn, false);
+});
+
+// ---------- F3: temp files of a stopped engine ----------
+
+/** Whether this system lets a test mount a tmpfs: a busy mount point stands in for a file Windows still holds. */
+function canMount(): boolean {
+  if (process.platform !== "linux") return false;
+  const dir = mkdtempSync(join(tmpdir(), "speak-to-me-mount-"));
+  try {
+    execFileSync("mount", ["-t", "tmpfs", "none", dir], { stdio: "ignore" });
+    execFileSync("umount", [dir], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a temp file that cannot be removed at once is removed once it is let go, without holding up the reading", { skip: !canMount() && "needs Linux and the right to mount a tmpfs" }, async () => {
+  const { offlineSynthesize } = await import("../src/engines.ts");
+  const scratch = mkdtempSync(join(tmpdir(), "speak-to-me-scratch-"));
+  // The engine leaves its output busy (a mount point: one delete fails with EBUSY) and lets go 400 ms later,
+  // like a stopped engine that still holds its WAV on Windows. Nothing is read from it, so the reading fails.
+  const bin = programs({ engine: 'mkdir "$1" && mount -t tmpfs none "$1" || exit 1\n( sleep 0.4; umount "$1" ) >/dev/null 2>&1 &\nexit 0' });
+  await withEnv({ TMPDIR: scratch, TMP: scratch, TEMP: scratch, SPEAK_TO_ME_TTS_CMD: `${join(bin, "engine")} {out}` }, async () => {
+    const started = Date.now();
+    await assert.rejects(offlineSynthesize("Hello.", { voice: "custom:default", rate: "+0%", pitch: "+0Hz", volume: "+0%" }));
+    assert.ok(Date.now() - started < 400, "the reading did not wait for the file to be let go");
+    assert.equal(readdirSync(scratch).length, 1, "still held right after");
+    await waitFor(() => readdirSync(scratch).length === 0);
+    assert.deepEqual(readdirSync(scratch), [], "removed once let go");
+  });
+});
+
+test("a temp output a single delete cannot remove is still removed", posix, async () => {
+  const { offlineSynthesize } = await import("../src/engines.ts");
+  const scratch = mkdtempSync(join(tmpdir(), "speak-to-me-scratch-"));
+  // The engine leaves a folder where its WAV should be: a single unlink fails on it.
+  const bin = programs({ engine: 'mkdir "$1" && : > "$1/part"' });
+  await withEnv({ TMPDIR: scratch, TMP: scratch, TEMP: scratch, SPEAK_TO_ME_TTS_CMD: `${join(bin, "engine")} {out}` }, async () => {
+    await assert.rejects(offlineSynthesize("Hello.", { voice: "custom:default", rate: "+0%", pitch: "+0Hz", volume: "+0%" }));
+    await waitFor(() => readdirSync(scratch).length === 0, 2_000);
+    assert.deepEqual(readdirSync(scratch), []);
+  });
 });

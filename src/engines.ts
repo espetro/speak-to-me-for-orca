@@ -21,7 +21,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -36,6 +36,11 @@ const run = promisify(execFile);
 const TIMEOUT_MS = 90_000;
 /** A scratch name no one can guess ahead of time: a predictable one in the shared temp dir can be pre-created by someone else. */
 const scratch = (ext: string) => join(tmpdir(), `speak-to-me-${randomUUID()}.${ext}`);
+/**
+ * Removes a scratch file without waiting for it. A stopped engine holds its WAV a moment longer on Windows:
+ * tried again until it lets go, as in src/winvoice.ts (Node retries only with `recursive`).
+ */
+const remove = (file: string) => void rm(file, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
 
 /** `say` and friends take the text on stdin, so nothing is parsed as an argument or hit by a length limit. */
 function speakToFile(cmd: string, args: string[], text: string, out: string, signal?: AbortSignal): Promise<void> {
@@ -143,7 +148,7 @@ async function saySynthesize(text: string, prosody: Prosody, signal?: AbortSigna
     );
     return await readFile(out);
   } finally {
-    unlink(out).catch(() => {});
+    remove(out);
   }
 }
 
@@ -187,7 +192,7 @@ async function pocketSynthesize(text: string, prosody: Prosody, signal?: AbortSi
     );
     return await readFile(out);
   } finally {
-    unlink(out).catch(() => {});
+    remove(out);
   }
 }
 
@@ -258,7 +263,7 @@ async function sherpaSynthesize(text: string, prosody: Prosody, signal?: AbortSi
     await run("sherpa-onnx-offline-tts", sherpaArgs(model.dir, text, prosody.rate, out), { timeout: TIMEOUT_MS, signal, windowsHide: true });
     return await readFile(out);
   } finally {
-    unlink(out).catch(() => {});
+    remove(out);
   }
 }
 
@@ -359,7 +364,7 @@ async function fliteSynthesize(text: string, prosody: Prosody, signal?: AbortSig
     await speakToFile("flite", ["-voice", prosody.voice.slice(FLITE.length), "-o", out], text, out, signal);
     return await readFile(out);
   } finally {
-    unlink(out).catch(() => {});
+    remove(out);
   }
 }
 
@@ -425,7 +430,7 @@ async function customSynthesize(text: string, prosody: Prosody, signal?: AbortSi
     // No {out}: the command writes WAV to stdout.
     return await speakCapture(args[0], args.slice(1), text, signal);
   } finally {
-    unlink(out).catch(() => {});
+    remove(out);
   }
 }
 
