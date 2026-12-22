@@ -14,6 +14,9 @@ delete process.env.TTS_CMD;
 // Stand-in programs are shell scripts.
 const posix = { skip: process.platform === "win32" && "the stand-ins are shell scripts" };
 
+// say comes with macOS, so there it is never "not installed": with PATH emptied it cannot be run, and that is a failure.
+const sayFails = process.platform === "darwin" ? ["say"] : [];
+
 /** A folder of stand-in programs, each a shell script. */
 function programs(scripts: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "speak-to-me-bin-"));
@@ -67,16 +70,16 @@ test("an engine whose voice list fails is told apart from one that is not instal
   await withEnv({ PATH: `${failing}${delimiter}${empty}` }, async () => {
     const { voices, failed } = await offlineVoices();
     assert.ok(Array.isArray(voices));
-    assert.deepEqual(failed, ["flite"]);
+    assert.deepEqual(failed, [...sayFails, "flite"]);
     await asPlatform("win32", async () => {
       assert.deepEqual((await offlineVoices()).failed, ["win", "flite"]);
     });
   });
-  // Not installed at all: an empty list, and nothing failed.
+  // Not installed at all: an empty list, and nothing failed (but say on macOS).
   await withEnv({ PATH: empty }, async () => {
     const { voices, failed } = await offlineVoices();
     assert.deepEqual(voices, []);
-    assert.deepEqual(failed, []);
+    assert.deepEqual(failed, sayFails);
   });
 });
 
