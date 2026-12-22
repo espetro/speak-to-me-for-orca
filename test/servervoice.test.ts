@@ -84,3 +84,24 @@ test("serverSynthesize fails plainly on errors and bad configuration", async () 
   await assert.rejects(() => serverSynthesize("hi", { voice: "say:Alex", server: { url: "http://x", voice: "alloy" } } as never), /Not a server voice/);
   await assert.rejects(() => serverSynthesize("hi", { voice: "api:alloy", server: { url: "http://localhost:1", voice: "alloy" } } as never));
 });
+
+test("serverSynthesize sends nothing for a request already cancelled", async (t) => {
+  const { serverSynthesize } = await import("../src/servervoice.ts");
+  const { createServer } = await import("node:http");
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    req.resume();
+    res.writeHead(200, { "content-type": "audio/wav" });
+    res.end(new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]));
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as { port: number };
+  t.after(() => server.close());
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(() => serverSynthesize("hi", { voice: "api:alloy", rate: "+0%", server: { url: `http://localhost:${port}`, voice: "alloy" } } as never, controller.signal), /cancelled/);
+  // Give a request that did go out time to arrive.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(requests, 0);
+});

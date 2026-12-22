@@ -31,6 +31,8 @@ export function speechUrl(url: string): string {
 const sniffFormat = (bytes: Uint8Array): "wav" | "mp3" => (bytes.length > 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 ? "wav" : "mp3");
 
 export async function serverSynthesize(text: string, prosody: Prosody, signal?: AbortSignal): Promise<Clip> {
+  // Dropped before it was sent (the panel moved on): the server never hears of it.
+  if (signal?.aborted) throw new Error("cancelled");
   const config = prosody.server;
   if (!config?.url?.trim()) throw new Error("No TTS server configured: set its address in the panel");
   if (!isApiVoice(prosody.voice)) throw new Error(`Not a server voice: ${prosody.voice}`);
