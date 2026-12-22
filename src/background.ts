@@ -20,7 +20,7 @@ export type Prefs = {
   /** "current", or the id of the conversation picked in the panel. */
   wanted: string;
   include: "answer" | "full";
-  /** Read the agent's notes as it writes them, before the answer. Off unless turned on: answers and questions are enough for most. */
+  /** Read the agent's notes as it writes them, before the answer. On unless turned off. */
   notes?: boolean;
   /** The TTS server the "api:" voices speak with, set in the panel. */
   apiTts?: ServerConfig;
@@ -475,7 +475,7 @@ async function tick() {
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
           capMap(notesQueued);
-          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? false))
+          if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
             for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, since: Date.now(), note });
         }
         // A question is the agent waiting on the person: it is read even when the reply already was,
@@ -550,7 +550,7 @@ async function tick() {
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}${ago}. `;
     deps.log(`Speak to Me: reading ${note ? "a note from " : interrupt ? "a question from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
-    const only = note ?? interrupt ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? false) ? reply.answer : undefined);
+    const only = note ?? interrupt ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
     void read(reply, { from, only, tone: interrupt ? "question" : note ? "note" : undefined, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
     readingItem = next;
   } catch (error) {

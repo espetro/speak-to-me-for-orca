@@ -988,3 +988,11 @@ test("voice timings are logged once per reply, only when the setting is on", { s
     assert.equal(logs.filter((l) => l.includes("piece(s)")).length, 0, "nothing is logged unless asked");
   });
 });
+
+test("notes are read when the saved settings do not say either way", () =>
+  oneChat("NU", 50_000_000, async ({ run, answer, spoken }) => {
+    await run(2);
+    answer({ ...reply("NU", "1"), ready: false, done: false, idle: false, notes: ["Checking the logs now."], answer: "" } as unknown as Reply);
+    await run(4);
+    assert.ok(spoken.some((s) => s.includes("Checking the logs now")), `the note was read: ${JSON.stringify(spoken)}`);
+  }, { notes: undefined }));
