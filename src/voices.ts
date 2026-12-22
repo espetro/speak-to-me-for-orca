@@ -75,17 +75,28 @@ export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(
  * was removed, an Edge voice Microsoft dropped), else undefined. Only a voice of the same class, so the
  * text keeps going where it went: this computer's stays on this computer, an online one stays online,
  * and a server voice is never swapped. With none of its class listed (no connection, so no Edge list)
- * nothing changes. `voices` is the whole list: a language filter alone never swaps a voice; it only
- * decides which of the candidates comes first, after one of the same engine.
+ * nothing changes. `voices` is the whole list: a language filter alone never swaps a voice.
+ *
+ * Only a voice of the gone one's language: its region first (en-US), then its language (en), the same
+ * engine first within each. The language is the start of an Edge name, else the voice's locale in
+ * `saved`, the list saved before; when neither tells, the language filter stands in for it. With no
+ * language to go by, or none of it listed, nothing changes: the panel shows the saved id and reading
+ * with it fails plainly, rather than the first voice of the list (Afrikaans for Edge) being saved.
  */
-export function replacementVoice<T extends { ShortName: string; Locale: string; Offline?: boolean }>(voices: T[], current: string, lang = ""): string | undefined {
+export function replacementVoice<T extends { ShortName: string; Locale: string; Offline?: boolean }>(voices: T[], current: string, lang = "", saved: T[] = []): string | undefined {
   if (voices.some((v) => v.ShortName === current)) return undefined;
   const wanted = voiceClass(current);
   if (wanted === "server") return undefined;
   const classOf = (v: T): VoiceClass => (isApiVoice(v.ShortName) ? "server" : v.Offline === true || isOfflineVoice(v.ShortName) ? "offline" : "edge");
   const same = voices.filter((v) => classOf(v) === wanted);
   const engine = engineOf(current);
-  const offered = (v: T) => !lang || !v.Locale || sameLanguage(v.Locale, lang);
+  // "en-US-JennyNeural" -> "en-US": an Edge name is its locale and a name.
+  const own = wanted === "edge" ? current.split("-").slice(0, -1).join("-") : saved.find((v) => v.ShortName === current)?.Locale ?? "";
+  const locale = own || lang;
+  if (!locale) return undefined;
+  const region = (v: T) => !!v.Locale && v.Locale.toLowerCase() === locale.toLowerCase();
+  const language = (v: T) => !!v.Locale && sameLanguage(v.Locale, locale);
   const pick = (test: (v: T) => boolean) => same.find(test)?.ShortName;
-  return pick((v) => engineOf(v.ShortName) === engine && offered(v)) ?? pick((v) => engineOf(v.ShortName) === engine) ?? pick(offered) ?? same[0]?.ShortName;
+  const ownEngine = (v: T) => engineOf(v.ShortName) === engine;
+  return pick((v) => region(v) && ownEngine(v)) ?? pick(region) ?? pick((v) => language(v) && ownEngine(v)) ?? pick(language);
 }

@@ -1376,6 +1376,8 @@ function withServerVoice(voices: Voice[]): Voice[] {
 /** A stored setting can be anything: a non-string language is no filter at all. */
 const langSetting = () => (typeof settings.lang === "string" ? settings.lang : "");
 
+/** The voice list saved before this load: where a gone voice's language is found when its name does not say it. */
+let savedVoices: Voice[] = [];
 let paintedVoices: Voice[] | undefined;
 let paintedLang: string | undefined;
 
@@ -1384,7 +1386,7 @@ function syncVoices() {
   if (voiceList === paintedVoices && langSetting() === paintedLang) return;
   // The saved voice is gone (removed, or dropped by Microsoft): one of its own class reads instead, or every
   // reading would fail. Judged on the whole list, so the language filter never swaps it; setSettings paints.
-  const instead = replacementVoice(withServerVoice(voiceList), settings.voice, langSetting());
+  const instead = replacementVoice(withServerVoice(voiceList), settings.voice, langSetting(), savedVoices);
   if (instead) return setSettings({ voice: instead });
   paintedVoices = voiceList;
   paintedLang = langSetting();
@@ -1415,6 +1417,7 @@ function showVoices(voices: Voice[]) {
 
 async function loadVoices() {
   const cached = load<{ at: number; voices: Voice[] } | null>("voices2", null);
+  savedVoices = cached?.voices ?? [];
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {

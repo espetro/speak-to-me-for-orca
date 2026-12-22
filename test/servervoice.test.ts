@@ -166,19 +166,54 @@ test("a saved voice that is gone gives way to one of its own class, never across
   const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
   const piper = { ShortName: "sherpa:piper-en", Locale: "", Gender: "", Offline: true };
   const server = { ShortName: "api:alloy", Locale: "", Gender: "", FriendlyName: "alloy (server)" };
+  // The list saved before, where the gone voices' languages are found.
+  const saved = [{ ShortName: "win:Microsoft David Desktop", Locale: "en-US", Gender: "", Offline: true }, { ShortName: "say:Daniel", Locale: "en-GB", Gender: "", Offline: true }];
   // Still listed: kept, whatever the language filter says.
   assert.equal(replacementVoice([ava, seoyeon, zira], ava.ShortName, "ko"), undefined);
   // A removed Windows voice: another of this computer's, the same engine first, never an online one.
-  assert.equal(replacementVoice([ava, piper, zira], "win:Microsoft David Desktop"), zira.ShortName);
-  assert.equal(replacementVoice([ava, piper], "win:Microsoft David Desktop"), piper.ShortName);
-  assert.equal(replacementVoice([ava, server], "say:Daniel"), undefined);
-  assert.equal(replacementVoice([ava, alex], "say:Daniel"), alex.ShortName);
+  assert.equal(replacementVoice([ava, piper, zira], "win:Microsoft David Desktop", "", saved), zira.ShortName);
+  // Only an online voice of its language, and one of this computer's of no known language: nothing changes.
+  assert.equal(replacementVoice([ava, piper], "win:Microsoft David Desktop", "", saved), undefined);
+  assert.equal(replacementVoice([ava, server], "say:Daniel", "", saved), undefined);
+  assert.equal(replacementVoice([ava, alex], "say:Daniel", "", saved), alex.ShortName);
   // A dropped Edge voice: another online one, never one of this computer's or the server's.
   assert.equal(replacementVoice([zira, ava], "en-US-JennyNeural"), ava.ShortName);
   assert.equal(replacementVoice([zira, server], "en-US-JennyNeural"), undefined, "no online list: nothing changes");
-  // The language filter only orders the candidates.
-  assert.equal(replacementVoice([ava, seoyeon], "en-US-JennyNeural", "ko"), seoyeon.ShortName);
+  // The gone voice's own language comes before the language filter.
+  assert.equal(replacementVoice([ava, seoyeon], "en-US-JennyNeural", "ko"), ava.ShortName);
   // A server voice is never swapped.
   assert.equal(replacementVoice([ava, zira], "api:nova"), undefined);
   assert.equal(replacementVoice([], ava.ShortName), undefined);
+});
+
+test("a saved voice that is gone gives way to one of its own language, else stays", async () => {
+  const { replacementVoice } = await import("../src/voices.ts");
+  const v = (ShortName: string, Locale: string, Offline?: boolean) => ({ ShortName, Locale, Gender: "", ...(Offline ? { Offline } : {}) });
+  // Edge's list starts with af-ZA; the language comes from the gone voice's own name.
+  const edge = [v("af-ZA-AdriNeural", "af-ZA"), v("de-DE-KatjaNeural", "de-DE"), v("en-GB-SoniaNeural", "en-GB"), v("en-US-AvaNeural", "en-US"), v("ko-KR-SunHiNeural", "ko-KR")];
+  assert.equal(replacementVoice(edge, "en-US-JennyNeural"), "en-US-AvaNeural", "the same region first");
+  assert.equal(replacementVoice(edge, "en-AU-NatashaNeural"), "en-GB-SoniaNeural", "else the same language");
+  assert.equal(replacementVoice(edge, "ko-KR-InJoonNeural", "en"), "ko-KR-SunHiNeural", "its own language before the filter");
+  assert.equal(replacementVoice(edge, "ja-JP-NanamiNeural"), undefined, "no voice of its language: nothing changes");
+  assert.equal(replacementVoice(edge, "ja-JP-NanamiNeural", "en"), undefined, "nor with a filter of another language");
+  // Windows voices come in the order they were installed; the gone voice's language is in the list saved before.
+  const win = [v("win:Microsoft Hedda Desktop", "de-DE", true), v("win:Microsoft Hazel Desktop", "en-GB", true), v("win:Microsoft Zira Desktop", "en-US", true), v("win:Microsoft Heami Desktop", "ko-KR", true)];
+  const saved = [...win, v("win:Microsoft David Desktop", "en-US", true), v("win:Microsoft Haruka Desktop", "ja-JP", true), v("win:Microsoft George Desktop", "en-GB", true)];
+  assert.equal(replacementVoice(win, "win:Microsoft David Desktop", "", saved), "win:Microsoft Zira Desktop");
+  assert.equal(replacementVoice(win, "win:Microsoft George Desktop", "", saved), "win:Microsoft Hazel Desktop");
+  assert.equal(replacementVoice(win, "win:Microsoft Haruka Desktop", "", saved), undefined);
+  // Not in the saved list either: the language filter decides, and without one nothing changes.
+  assert.equal(replacementVoice(win, "win:Microsoft Mark Desktop", "ko", saved), "win:Microsoft Heami Desktop");
+  assert.equal(replacementVoice(win, "win:Microsoft Mark Desktop", "", saved), undefined);
+  assert.equal(replacementVoice(win, "win:Microsoft Mark Desktop", "ja", saved), undefined);
+  // say voices the same way.
+  const say = [v("say:Anna", "de-DE", true), v("say:Daniel", "en-GB", true), v("say:Samantha", "en-US", true), v("say:Yuna", "ko-KR", true)];
+  const sayed = [...say, v("say:Alex", "en-US", true), v("say:Karen", "en-AU", true)];
+  assert.equal(replacementVoice(say, "say:Alex", "", sayed), "say:Samantha");
+  assert.equal(replacementVoice(say, "say:Karen", "", sayed), "say:Daniel");
+  assert.equal(replacementVoice(say, "say:Kyoko", "", sayed), undefined);
+  assert.equal(replacementVoice(say, "say:Kyoko", "ko", sayed), "say:Yuna");
+  // The class rule still holds: a gone online voice never becomes one of this computer's, whatever its language.
+  assert.equal(replacementVoice([...win, ...say], "en-US-JennyNeural"), undefined);
+  assert.equal(replacementVoice([...edge, ...say], "win:Microsoft David Desktop", "", saved), "say:Samantha");
 });
