@@ -2,3 +2,7 @@ node_modules/
 .orca/
 .DS_Store
 .claude/
+# Compiled copies of the .ts sources; Orca and the tests run the .ts files.
+src/**/*.js
+panel/**/*.js
+test/**/*.js
