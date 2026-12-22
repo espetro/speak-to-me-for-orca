@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { isApiVoice, isOfflineVoice, localName, offeredVoices } from "../src/voices.ts";
+import { isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -298,8 +298,9 @@ function clip(i: number): Promise<Clip> {
     const text = sentences[i].text;
     const mine = owner;
     pending = make(text, { ...settings, voice, lang }, controller.signal).catch(async (error) => {
-      // An offline voice never turns into an online one: that would send the text out.
-      if (voice === settings.voice || (isOfflineVoice(voice) && !isOfflineVoice(settings.voice)) || controller.signal.aborted) throw error;
+      // Never onto a more exposed service, as in the worker: an offline voice never turns into an
+      // online or server one, and a server voice never into Microsoft's.
+      if (voice === settings.voice || !mayFallBack(voice, settings.voice) || controller.signal.aborted) throw error;
       const usual = await make(text, settings, controller.signal).catch(() => Promise.reject(error));
       cache.delete(key); // it holds the usual voice, which can be changed
       if (!controller.signal.aborted && owner === mine && voiceFor(ownerBot) === voice) fellBack = true;

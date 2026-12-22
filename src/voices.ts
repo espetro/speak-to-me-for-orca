@@ -32,6 +32,15 @@ export const localName = (shortName: string) => {
 export type VoiceClass = "edge" | "offline" | "server";
 export const voiceClass = (shortName: string): VoiceClass => (isApiVoice(shortName) ? "server" : isOfflineVoice(shortName) ? "offline" : "edge");
 
+/** How far the text travels with each class: this computer, the person's own server, Microsoft. */
+const EXPOSURE: Record<VoiceClass, number> = { offline: 0, server: 1, edge: 2 };
+/**
+ * Whether the usual voice may read what a failed voice (a bot's own) could not. Never onto a more
+ * exposed service: text meant for this computer or the person's server is never sent to Microsoft
+ * instead, and offline text never leaves the computer. The panel and the worker both ask this.
+ */
+export const mayFallBack = (failed: string, usual: string) => EXPOSURE[voiceClass(usual)] <= EXPOSURE[voiceClass(failed)];
+
 /** The primary language subtag decides the match: picking "English (US)" keeps en-GB voices too. */
 export const sameLanguage = (locale: string, lang: string) => locale.split("-")[0]?.toLowerCase() === lang.split("-")[0]?.toLowerCase();
 

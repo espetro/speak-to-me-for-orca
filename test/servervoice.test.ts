@@ -27,6 +27,21 @@ test("api voices are their own class, neither edge nor offline", () => {
   assert.equal(voiceClass("en-US-AvaNeural"), "edge");
 });
 
+test("a failed bot voice falls back to the usual one, never onto a more exposed service", async () => {
+  const { mayFallBack } = await import("../src/voices.ts");
+  // A server voice that fails is not read by Microsoft instead; an offline usual voice may read it.
+  assert.equal(mayFallBack("api:alloy", "en-US-AvaNeural"), false);
+  assert.equal(mayFallBack("api:alloy", "say:Alex"), true);
+  assert.equal(mayFallBack("api:alloy", "api:nova"), true);
+  // Offline text stays on this computer.
+  assert.equal(mayFallBack("say:Alex", "en-US-AvaNeural"), false);
+  assert.equal(mayFallBack("say:Alex", "api:alloy"), false);
+  assert.equal(mayFallBack("say:Alex", "win:Microsoft Zira Desktop"), true);
+  // An Edge voice already sends the text out; any usual voice may read it.
+  assert.equal(mayFallBack("es-ES-ElviraNeural", "en-US-AvaNeural"), true);
+  assert.equal(mayFallBack("es-ES-ElviraNeural", "say:Alex"), true);
+});
+
 test("serverSynthesize posts OpenAI-shaped JSON and reads the audio bytes", async (t) => {
   const { serverSynthesize } = await import("../src/servervoice.ts");
   const { createServer } = await import("node:http");

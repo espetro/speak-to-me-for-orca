@@ -13,7 +13,7 @@ import { createPlayer, playOnce, PlayerError, type AudioFormat, type Player } fr
 import type { Reply } from "./replies.ts";
 import { speakable, type SpeechRules } from "./speech.ts";
 import { splitSentences } from "./text.ts";
-import { isOfflineVoice, voiceClass, type ServerConfig } from "./voices.ts";
+import { isOfflineVoice, mayFallBack, type ServerConfig } from "./voices.ts";
 
 export type Prefs = {
   autoRead: boolean;
@@ -752,12 +752,10 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
     }
   } catch (error) {
     if (!signal.aborted) deps.log(`Speak to Me: could not read aloud: ${(error as Error).message}`);
-    // The bot's own voice may be gone; nothing was heard yet, so the usual one reads it — but an
-    // offline voice never becomes an online one, which would send the text out.
-    // A missing bot voice falls back to the usual one, but never onto a more exposed service:
-    // text meant for this computer or the person's server is never sent to Microsoft instead.
-    const EXPOSURE = { offline: 0, server: 1, edge: 2 };
-    if (!signal.aborted && !stream && voice !== prefs.voice && EXPOSURE[voiceClass(prefs.voice)] <= EXPOSURE[voiceClass(voice)]) {
+    // The bot's own voice may be gone; nothing was heard yet, so the usual one reads it — but never
+    // on a more exposed service: text meant for this computer or the person's server is never sent
+    // to Microsoft instead.
+    if (!signal.aborted && !stream && voice !== prefs.voice && mayFallBack(voice, prefs.voice)) {
       if (introducedNow) introduced.delete(reply.id);
       return read(reply, { ...options, voice: undefined });
     }
