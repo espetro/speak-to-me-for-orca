@@ -446,7 +446,7 @@ export async function offlineVoices(): Promise<{ voices: Voice[]; failed: Offlin
   const engines: OfflineEngine[] = ["win", "say", "pocket", "sherpa", "espeak", "flite", "custom"];
   const lists = await Promise.allSettled([windowsVoices(), sayVoices(), pocketVoices(), sherpaVoices(), espeakVoices(), fliteVoices(), customVoices()]);
   return {
-    voices: lists.flatMap((list) => (list.status === "fulfilled" ? list.value : [])).map((v) => ({ ...v, Offline: true })),
+    voices: lists.flatMap((list): Voice[] => (list.status === "fulfilled" ? list.value : [])).map((v) => ({ ...v, Offline: true })),
     failed: engines.filter((_, i) => lists[i].status === "rejected"),
   };
 }
