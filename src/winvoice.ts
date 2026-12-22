@@ -4,7 +4,7 @@
  * scales; pitch is not supported by these voices.
  */
 import { execFile } from "node:child_process";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -77,7 +77,7 @@ export async function windowsSynthesize(text: string, prosody: { voice: string; 
     );
     return await readFile(wavFile);
   } finally {
-    unlink(textFile).catch(() => {});
-    unlink(wavFile).catch(() => {});
+    // A stopped PowerShell holds the WAV file a moment longer on Windows: tried again until it lets go (Node retries only with `recursive`).
+    for (const file of [textFile, wavFile]) rm(file, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
   }
 }
