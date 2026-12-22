@@ -40,7 +40,8 @@ test("a question read to its end is not read again when the panel plays its repl
     replies: async () => replies,
     // The spoken on/off note ends only when the test says so; it fails, which ends it as quietly as a sound would.
     speak: () => new Promise((_, reject) => void notes.push(() => reject(new Error("done")))),
-    synth: (text) => (spoken.push(text), Promise.resolve({ audio: new Uint8Array([1, 2, 3]), boundaries: [], format: "wav" as const })),
+    // A real WAV: a Mac plays with /usr/bin/afplay, which does not look at PATH, and it ends quietly on silence.
+    synth: (text) => (spoken.push(text), Promise.resolve({ audio: silentWav(), boundaries: [], format: "wav" as const })),
     log: () => {},
   });
   background.panelPulse(false, prefs);
@@ -74,3 +75,23 @@ test("a question read to its end is not read again when the panel plays its repl
     process.env.PATH = path;
   }
 });
+
+/** A small valid WAV afplay accepts: 24 kHz, 16-bit mono, 60 ms of silence. */
+function silentWav(): Uint8Array {
+  const samples = 1440;
+  const data = samples * 2;
+  const wav = Buffer.alloc(44 + data);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + data, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // mono
+  wav.writeUInt32LE(24_000, 24);
+  wav.writeUInt32LE(48_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(data, 40);
+  return wav;
+}
