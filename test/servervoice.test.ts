@@ -16,6 +16,7 @@ test("serverVoice appears only when the configuration can speak", () => {
   assert.equal(serverVoice({ url: "", voice: "alloy" }).length, 0);
   assert.equal(serverVoice({ url: "http://localhost:8080" }).length, 0);
   assert.equal(serverVoice({ url: "http://localhost:8080", voice: "alloy" })[0]?.ShortName, "api:alloy");
+  // Named after the model in the list only; the request then carries no voice (below).
   assert.equal(serverVoice({ url: "http://localhost:8080", model: "tts-1" })[0]?.ShortName, "api:tts-1");
 });
 
@@ -104,4 +105,34 @@ test("serverSynthesize sends nothing for a request already cancelled", async (t)
   // Give a request that did go out time to arrive.
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(requests, 0);
+});
+
+test("serverSynthesize asks for no voice when only a model is set, and for a voice that was set or saved", async (t) => {
+  const { serverSynthesize } = await import("../src/servervoice.ts");
+  const { createServer } = await import("node:http");
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      bodies.push(JSON.parse(body));
+      res.writeHead(200, { "content-type": "audio/wav" });
+      res.end(new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as { port: number };
+  t.after(() => server.close());
+  const url = `http://localhost:${port}`;
+  const say = (voice: string, server: object) => serverSynthesize("hi", { voice, rate: "+0%", server: { url, ...server } } as never);
+  // Only a model: the listed "api:kokoro" is the model's name, not a voice.
+  await say("api:kokoro", { model: "kokoro", voice: "" });
+  assert.equal(bodies[0].model, "kokoro");
+  assert.equal("voice" in bodies[0], false);
+  // A voice written in its own box is sent.
+  await say("api:af_bella", { model: "kokoro", voice: "af_bella" });
+  assert.equal(bodies[1].voice, "af_bella");
+  // A bot's saved server voice is sent even with the voice box now empty.
+  await say("api:af_sky", { model: "kokoro", voice: "" });
+  assert.equal(bodies[2].voice, "af_sky");
 });

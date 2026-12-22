@@ -12,7 +12,10 @@ import { API_VOICE, isApiVoice, type ServerConfig } from "./voices.ts";
 /** One request takes this long before it counts as hung; servers warm their models slowly. */
 const TIMEOUT_MS = 60_000;
 
-/** The voice on offer when the configuration can speak at all; the list changes with the settings. */
+/**
+ * The voice on offer when the configuration can speak at all; the list changes with the settings.
+ * Without a voice it is named after the model, but no voice is then sent (see serverSynthesize).
+ */
 export function serverVoice(config: ServerConfig | undefined): Voice[] {
   const voice = config?.voice?.trim() || config?.model?.trim();
   if (!config?.url?.trim() || !voice) return [];
@@ -41,6 +44,10 @@ export async function serverSynthesize(text: string, prosody: Prosody, signal?: 
   const onAbort = () => timer.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    const name = prosody.voice.slice(API_VOICE.length);
+    // With only a model set, the listed voice carries the model's name ("api:tts-1"): that is not a
+    // voice the server knows, so none is asked for and the server uses its own.
+    const modelOnly = !config.voice?.trim() && name === config.model?.trim();
     const rate = Number(String(prosody.rate).replace(/[^0-9.+-]/g, "")) || 0;
     const speed = Math.min(4, Math.max(0.25, 1 + rate / 100));
     const response = await fetch(speechUrl(config.url), {
@@ -51,7 +58,7 @@ export async function serverSynthesize(text: string, prosody: Prosody, signal?: 
       },
       body: JSON.stringify({
         model: config.model?.trim() || "tts-1",
-        voice: prosody.voice.slice(API_VOICE.length),
+        ...(modelOnly ? {} : { voice: name }),
         input: text,
         response_format: "wav",
         speed,
