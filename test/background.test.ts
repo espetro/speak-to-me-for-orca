@@ -1156,6 +1156,41 @@ test("a question cut off by the panel playing its reply is read again once the p
     assert.equal(spoken.filter((s) => s.includes("Done here")).length, 0, "the answer was heard in the panel");
   }));
 
+test("a question cut off by the panel is kept when the panel goes on to another reply", () =>
+  oneChat("QN", 72_500_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QN", "1"), answer: "Done here.", full: "Done here.", interrupts: ["Shall I go on?"] } as Reply);
+    await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1);
+    // The panel plays that reply, then goes straight on to the next one without stopping in between.
+    background.panelPlays("chat:QN:1", true, true, "chat:QN");
+    await run(2);
+    background.panelPlays("chat:QN:2", true, true, "chat:QN");
+    await run(2);
+    background.panelPlays(undefined);
+    await run(3);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 2, JSON.stringify(spoken));
+  }));
+
+test("a question cut off by the panel and answered while it played is not read again", () =>
+  oneChat("QZ", 73_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QZ", "1"), answer: "Done here.", full: "Done here.", interrupts: ["Shall I go on?"] } as Reply);
+    await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1);
+    background.panelPlays("chat:QZ:1", true, true, "chat:QZ");
+    await run(2);
+    background.panelPlays("chat:QZ:2", true, true, "chat:QZ");
+    // A choice picked in Orca meanwhile: the question is gone from the reply.
+    answer({ ...reply("QZ", "1"), answer: "Done here.", full: "Done here." } as Reply);
+    await run(2);
+    background.panelPlays(undefined);
+    await run(3);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1, JSON.stringify(spoken));
+  }));
+
 test("a question answered while it waited is looked at again and not read", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 74_000_000 });
   const run = async (seconds: number) => {

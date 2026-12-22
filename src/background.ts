@@ -206,7 +206,8 @@ export function panelPlays(id: string | undefined, finished = true, sounded = tr
     return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
   }
   if (reading && readingItem?.reply.id === id) interrupted = readingItem;
-  else if (interrupted?.reply.id !== id) interrupted = undefined;
+  // A question cut off here waits for the panel to finish, whichever replies it plays meanwhile.
+  else if (interrupted?.reply.id !== id && !interrupted?.interrupt) interrupted = undefined;
   // The panel repeats this with every pulse: only a reply read here is stopped, and only once.
   if (reading) stopReading();
   const chat = chats.find((c) => c.id === chatId);
