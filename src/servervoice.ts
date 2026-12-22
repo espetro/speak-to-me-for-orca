@@ -3,7 +3,9 @@
  * wrapper, or OpenAI itself — anything answering POST /v1/audio/speech with audio bytes. The
  * person configures it in the panel (address, key, model, voice) and the voice appears as
  * "api:<voice>". Text leaves this computer for that server, so these voices are their own
- * class: a server voice never falls back to Edge, and Edge never falls back onto one.
+ * class: a server voice never falls back to Edge. A failed Edge voice (a bot's own) may fall back onto
+ * one when it is the usual voice, since that text was leaving this computer anyway (mayFallBack in
+ * src/voices.ts).
  */
 
 import type { Clip, Prosody, Voice } from "./tts.ts";
