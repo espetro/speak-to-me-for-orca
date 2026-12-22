@@ -8,6 +8,7 @@
 - Questions an agent asks are now read aloud once even after its reply was. Mid-turn notes are still read by default; pick "Answers only" to leave them out.
 - A **Language** setting for online voices (detect from the voice, or pick a locale); it fixes `xml:lang`, which was always `en-US`.
 - Playback is a module (`src/player.ts`) behind one interface: pipe player on Windows/Linux, file player on macOS, fixtures for tests.
+- The settings file in the temp folder holds the server voice's API key: on Linux and macOS it is now readable by its owner only, also when an older copy was readable by all, and a file or link someone else put in its place is neither read nor written.
 - Fixes: `node:sqlite` is probed before use and locked reads are retried; bot names refresh after a minute instead of caching forever; `settled`/`introduced`/`notesQueued` are capped; mute words match on word boundaries and ignore entries under three letters; offline engine calls have timeouts.
 
 ## 1.4.0

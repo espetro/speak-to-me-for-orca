@@ -4,7 +4,7 @@
  * settings it uses; when no visible panel has reported for a few seconds, the worker takes over,
  * makes the speech itself and plays it with ffplay, without a window.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,10 +76,58 @@ export const BAR_BOT = 2;
 export const BAR_TITLE = 6;
 const PREFS_FILE = join(tmpdir(), "speak-to-me-prefs.json");
 
+/**
+ * The settings carry the TTS server's API key, and on Linux the temp folder is shared by every user.
+ * The file is kept to its owner (0600, also when an older copy was readable by all), and a file someone
+ * else put there, or a link, is neither read nor written. Windows has no such modes and its temp
+ * folder is per user, so there the file is read and written as before.
+ */
+const OWNER_ONLY = process.platform !== "win32";
+function openOwn(file: string, flags: number): number {
+  // No links followed, and no waiting on a pipe left in its place.
+  const fd = openSync(file, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile() || (process.getuid && stats.uid !== process.getuid())) throw new Error(`${file} is not this user's own file`);
+    if (stats.mode & 0o077) fchmodSync(fd, 0o600);
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+/** The file's text, or undefined when it is missing or not this user's own. */
+export function readPrivate(file: string): string | undefined {
+  if (!OWNER_ONLY) return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  let fd: number;
+  try {
+    fd = openOwn(file, constants.O_RDONLY);
+  } catch {
+    return undefined;
+  }
+  try {
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+/** Writes the file for its owner alone; throws rather than write into someone else's file. */
+export function writePrivate(file: string, text: string) {
+  if (!OWNER_ONLY) return writeFileSync(file, text);
+  const fd = openOwn(file, constants.O_WRONLY | constants.O_CREAT);
+  try {
+    ftruncateSync(fd, 0);
+    writeFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 let deps: Deps | undefined;
 let prefs: Prefs | undefined = (() => {
   try {
-    return existsSync(PREFS_FILE) ? (JSON.parse(readFileSync(PREFS_FILE, "utf8")) as Prefs) : undefined;
+    const text = readPrivate(PREFS_FILE);
+    return text === undefined ? undefined : (JSON.parse(text) as Prefs);
   } catch {
     return undefined;
   }
@@ -126,7 +174,7 @@ export function panelPulse(visible: boolean, next: Prefs | undefined, playing?: 
     showSpeaking();
     onPrefs?.(prefs);
     try {
-      writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+      writePrivate(PREFS_FILE, JSON.stringify(prefs));
     } catch {
       // only matters after a restart
     }
