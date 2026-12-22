@@ -14,8 +14,18 @@ export function engineOf(shortName: string): OfflineEngine | undefined {
   return OFFLINE_ENGINES.find((engine) => shortName.startsWith(`${engine}:`));
 }
 
-/** The panel's server-voice settings, carried in prefs so the worker can synthesize with them. */
-export type ServerConfig = { url?: string; key?: string; model?: string; voice?: string };
+/**
+ * The panel's server-voice settings, carried in prefs so the worker can synthesize with them. `oldModels`
+ * are the models set before: with the voice box empty a voice was listed and saved under the model's name.
+ */
+export type ServerConfig = { url?: string; key?: string; model?: string; voice?: string; oldModels?: string[] };
+
+/** The settings with another model; the one it replaces joins `oldModels`, so a voice saved under it is never sent as a voice. */
+export function withModel<T extends ServerConfig>(config: T, model: string): T {
+  const old = config.model?.trim() ?? "";
+  const oldModels = config.oldModels ?? [];
+  return { ...config, model, oldModels: old && old !== model && !oldModels.includes(old) ? [...oldModels, old] : oldModels };
+}
 
 /** A TTS server voice ("api:fastspeech"): any OpenAI-compatible endpoint the person points at. */
 export const API_VOICE = "api:";

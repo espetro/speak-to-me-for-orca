@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices, replacementVoice, VOICES_WARNING } from "../src/voices.ts";
+import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices, replacementVoice, VOICES_WARNING, withModel } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -52,7 +52,7 @@ const defaults = {
   /** Voice short names, in the order they were starred. */
   favourites: [] as string[],
   /** The OpenAI-compatible TTS server behind "api:" voices; an empty url turns it off. */
-  apiTts: { url: "", key: "", model: "", voice: "" },
+  apiTts: { url: "", key: "", model: "", voice: "", oldModels: [] as string[] },
   /** Advanced, for several sessions at once; all off unless turned on. A question an agent waits on is read before older replies. */
   questionsFirst: false,
   /** A reply that waited over a minute and a half says how long in its intro. */
@@ -930,7 +930,8 @@ $<HTMLSelectElement>("lang").addEventListener("change", (e) => {
 });
 for (const [id, key] of [["api-url", "url"], ["api-key", "key"], ["api-model", "model"], ["api-voice", "voice"]] as const) {
   $<HTMLInputElement>(id).addEventListener("change", (e) => {
-    setSettings({ apiTts: { ...settings.apiTts, [key]: (e.target as HTMLInputElement).value.trim() } });
+    const value = (e.target as HTMLInputElement).value.trim();
+    setSettings({ apiTts: key === "model" ? withModel(settings.apiTts, value) : { ...settings.apiTts, [key]: value } });
     paintedVoices = undefined;
     renderSettings();
   });

@@ -197,3 +197,44 @@ test("a temp output a single delete cannot remove is still removed", posix, asyn
     assert.deepEqual(readdirSync(scratch), []);
   });
 });
+
+// ---------- F4: a voice saved under an old model ----------
+
+test("with the voice box empty, a voice saved under the model used before is not sent as a voice", async (t) => {
+  const { serverSynthesize } = await import("../src/servervoice.ts");
+  const { withModel } = await import("../src/voices.ts");
+  const { createServer } = await import("node:http");
+  const bodies: Record<string, unknown>[] = [];
+  const http = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      bodies.push(JSON.parse(body));
+      res.writeHead(200, { "content-type": "audio/wav" });
+      res.end(new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]));
+    });
+  });
+  await new Promise<void>((r) => http.listen(0, r));
+  const { port } = http.address() as { port: number };
+  t.after(() => http.close());
+  const url = `http://localhost:${port}`;
+  // Only a model was set ("api:kokoro" saved), then the panel changed the model.
+  const config = withModel({ url, model: "kokoro", voice: "" }, "kokoro-v2");
+  assert.equal(config.model, "kokoro-v2");
+  const say = (voice: string, server: object) => serverSynthesize("hi", { voice, rate: "+0%", server } as never);
+  await say("api:kokoro", config);
+  assert.equal(bodies[0].model, "kokoro-v2");
+  assert.equal("voice" in bodies[0], false, "the old model is not sent as a voice");
+  await say("api:kokoro-v2", config);
+  assert.equal("voice" in bodies[1], false, "nor the current one");
+  // A voice written in its box is sent, even one named like an old model.
+  await say("api:af_bella", { ...config, voice: "af_bella" });
+  assert.equal(bodies[2].voice, "af_bella");
+  await say("api:kokoro", { ...config, voice: "kokoro" });
+  assert.equal(bodies[3].voice, "kokoro");
+  // A bot's saved server voice that is no model is still sent with the box empty.
+  await say("api:af_sky", config);
+  assert.equal(bodies[4].voice, "af_sky");
+  // Changing the model twice keeps both old names; setting the same model again adds nothing.
+  assert.deepEqual(withModel(withModel(config, "tts-1"), "tts-1").oldModels, ["kokoro", "kokoro-v2"]);
+});
