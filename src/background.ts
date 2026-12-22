@@ -203,12 +203,13 @@ export function panelPlays(id: string | undefined, finished = true, sounded = tr
     panelShown = undefined;
     showSpeaking();
     // The panel ended without a sound: what it interrupted here is read after all.
-    return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
+    return void queue.unshift(...interrupted.splice(0));
   }
   // A question read here is kept whichever reply the panel plays; anything else only for its own reply.
-  if (reading && (readingItem?.interrupt || readingItem?.reply.id === id)) interrupted = readingItem;
-  // A question cut off here waits for the panel to finish, whichever replies it plays meanwhile.
-  else if (interrupted?.reply.id !== id && !interrupted?.interrupt) interrupted = undefined;
+  const cut = reading && (readingItem?.interrupt || readingItem?.reply.id === id) ? readingItem : undefined;
+  // Questions cut off here wait for the panel to finish, each of them, whichever replies it plays meanwhile.
+  interrupted = interrupted.filter((q) => q.interrupt || (!cut && q.reply.id === id));
+  if (cut) interrupted.push(cut);
   // The panel repeats this with every pulse: only a reply read here is stopped, and only once.
   if (reading) stopReading();
   const chat = chats.find((c) => c.id === chatId);
@@ -218,7 +219,7 @@ export function panelPlays(id: string | undefined, finished = true, sounded = tr
   panelShown = { chatId, label, chat: known };
   showSpeaking();
   // The panel plays the reply, not its question: a question cut off here is read again once the panel is done.
-  if (sounded && !interrupted?.interrupt) interrupted = undefined;
+  if (sounded) interrupted = interrupted.filter((q) => q.interrupt);
   if (finished && sounded) heard(id); // one still being written is read when it is done
 }
 /** A panel closed while it played says nothing more; its missing pulses do. */
@@ -400,9 +401,9 @@ type Queued = {
   failed?: number;
 };
 const queue: Queued[] = [];
-/** The queued reply being read, and the one a play in the panel took over before the panel made a sound. */
+/** The queued reply being read, and the ones a play in the panel took over before the panel made a sound. */
 let readingItem: Queued | undefined;
-let interrupted: Queued | undefined;
+let interrupted: Queued[] = [];
 /** Chat id -> when to look again, after a lookup for its waiting reply failed; meanwhile other chats are read. */
 const retryAt = new Map<string, number>();
 const RETRY_MS = 3_000;

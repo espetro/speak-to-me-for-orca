@@ -1221,6 +1221,65 @@ test("a question being read when the panel starts another reply, and answered me
     assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1, JSON.stringify(spoken));
   }));
 
+test("two questions cut off while the panel plays are both read once it is done", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 73_900_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = 1;
+  let replies: Reply[] = [];
+  let duringLookup = () => {};
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:QW", epoch: "e", title: "QW" }],
+    revisions: async () => new Map([["QW", String(revision)]]),
+    chatReplies: async () => (duringLookup(), replies),
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:QW", fingerprint: "" }),
+    replies: async () => replies,
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  const quiet = { ...(prefs as object), notes: false } as never;
+  const playing = { id: "chat:QW:9", finished: true, sounded: true, chat: "chat:QW" };
+  const heard = (text: string) => spoken.filter((s) => s.includes(text)).length;
+  background.panelPulse(false, quiet);
+  try {
+    await run(2);
+    replies = [{ ...reply("QW", "1"), answer: "Done here.", full: "Done here.", interrupts: ["First question?", "Second question?"] } as Reply];
+    revision++;
+    await run(2);
+    assert.equal(heard("First question"), 1);
+    // The panel plays another reply: the first question is cut off and kept.
+    background.panelPulse(false, quiet, playing);
+    await run(1);
+    // Its pulses stop for a while during a lookup here, so the second question starts...
+    duringLookup = () => ((duringLookup = () => {}), mock.timers.tick(8_000));
+    revision++;
+    await run(1);
+    assert.equal(heard("Second question"), 1, JSON.stringify(spoken));
+    // ...and the panel's next pulse cuts that one off too.
+    background.panelPulse(false, quiet, playing);
+    await run(1);
+    background.panelPlays(undefined);
+    await run(2);
+    background.stopReading();
+    await run(2);
+    background.stopReading();
+    await run(2);
+    assert.equal(heard("First question"), 2, JSON.stringify(spoken));
+    assert.equal(heard("Second question"), 2, JSON.stringify(spoken));
+  } finally {
+    background.panelPlays(undefined);
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
 test("a question answered while it waited is looked at again and not read", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 74_000_000 });
   const run = async (seconds: number) => {
