@@ -40,6 +40,7 @@ test("a Windows voice already stopped starts no PowerShell", posix, () =>
     await assert.rejects(windowsSynthesize("Hello.", prosody, controller.signal));
     await assert.rejects(offlineSynthesize("Hello.", prosody, controller.signal));
     assert.equal(existsSync(mark), false, "PowerShell was not started");
+    await waitFor(() => readdirSync(scratch).length === 0);
     assert.deepEqual(readdirSync(scratch), [], "no temp file is left");
   }));
 
