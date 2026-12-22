@@ -137,7 +137,7 @@ test("serverSynthesize asks for no voice when only a model is set, and for a voi
   assert.equal(bodies[2].voice, "af_sky");
 });
 
-test("a server voice is no sign that the online voices came: the saved ones stay and are asked for again", async () => {
+test("a server voice is no sign that the online voices came: the saved ones stay, are asked for again, and the online voice's user is told", async () => {
   const { freshVoices } = await import("../src/voices.ts");
   const ava = { ShortName: "en-US-AvaNeural", Locale: "en-US", Gender: "Female" };
   const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
@@ -147,7 +147,10 @@ test("a server voice is no sign that the online voices came: the saved ones stay
     const kept = freshVoices(fetched, [ava, alex], ava.ShortName);
     assert.deepEqual(kept.voices.map((v) => v.ShortName), ["en-US-AvaNeural", ...fetched.map((v) => v.ShortName)]);
     assert.equal(kept.complete, false, "asked for again next time");
-    assert.equal(kept.warn, false, "the saved online voice is still listed");
+    assert.equal(kept.warn, true, "the online voice in use is read from a saved list: the person is told the online voices did not load");
+    // Someone reading with this computer's voice or the server's is not told about the online list.
+    assert.equal(freshVoices(fetched, [ava, alex], alex.ShortName).warn, !fetched.includes(alex), "an offline voice of the list: no word");
+    assert.equal(freshVoices(fetched, [ava, alex], server.ShortName).warn, false, "a server voice: no word, the saved online voices are listed");
     // Nothing saved yet: the person is told the online voices did not load.
     assert.equal(freshVoices(fetched, [], ava.ShortName).warn, true);
   }
