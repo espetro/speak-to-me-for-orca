@@ -1191,6 +1191,36 @@ test("a question cut off by the panel and answered while it played is not read a
     assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1, JSON.stringify(spoken));
   }));
 
+test("a question being read is kept when the panel starts another reply", () =>
+  oneChat("QY", 73_500_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QY", "1"), answer: "Done here.", full: "Done here.", interrupts: ["Shall I go on?"] } as Reply);
+    await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1);
+    background.panelPlays("chat:QY:9", true, true, "chat:QY");
+    await run(2);
+    background.panelPlays(undefined);
+    await run(3);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 2, JSON.stringify(spoken));
+  }));
+
+test("a question being read when the panel starts another reply, and answered meanwhile, is not read again", () =>
+  oneChat("QX", 73_750_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QX", "1"), answer: "Done here.", full: "Done here.", interrupts: ["Shall I go on?"] } as Reply);
+    await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1);
+    // The panel plays another reply straight away, and a choice is picked in Orca while it plays.
+    background.panelPlays("chat:QX:9", true, true, "chat:QX");
+    answer({ ...reply("QX", "1"), answer: "Done here.", full: "Done here." } as Reply);
+    await run(2);
+    background.panelPlays(undefined);
+    await run(3);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1, JSON.stringify(spoken));
+  }));
+
 test("a question answered while it waited is looked at again and not read", async () => {
   mock.timers.enable({ apis: ["setInterval", "Date"], now: 74_000_000 });
   const run = async (seconds: number) => {

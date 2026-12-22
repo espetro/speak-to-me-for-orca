@@ -205,7 +205,8 @@ export function panelPlays(id: string | undefined, finished = true, sounded = tr
     // The panel ended without a sound: what it interrupted here is read after all.
     return void (interrupted && queue.unshift(interrupted), (interrupted = undefined));
   }
-  if (reading && readingItem?.reply.id === id) interrupted = readingItem;
+  // A question read here is kept whichever reply the panel plays; anything else only for its own reply.
+  if (reading && (readingItem?.interrupt || readingItem?.reply.id === id)) interrupted = readingItem;
   // A question cut off here waits for the panel to finish, whichever replies it plays meanwhile.
   else if (interrupted?.reply.id !== id && !interrupted?.interrupt) interrupted = undefined;
   // The panel repeats this with every pulse: only a reply read here is stopped, and only once.
