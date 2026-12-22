@@ -53,3 +53,19 @@ export function offeredVoices<T extends { ShortName: string; Locale: string }>(v
   if (!lang) return voices;
   return voices.filter((v) => !v.Locale || sameLanguage(v.Locale, lang) || v.ShortName === current);
 }
+
+/**
+ * The voice list after asking the worker, with the copy saved before. Without Microsoft's list (no
+ * connection) only offline and server voices come back: a server voice is no sign that the online
+ * list came, so the saved online voices are kept with them and `complete` is false, to ask again next
+ * time. `warn` says the voice in use has none of its kind in the list, server voices left out, so
+ * the panel tells the person the online voices could not be loaded.
+ */
+export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(fetched: T[], saved: T[], current: string): { voices: T[]; complete: boolean; warn: boolean } {
+  const offline = (v: T) => v.Offline === true || isOfflineVoice(v.ShortName);
+  const online = (v: T) => !offline(v) && !isApiVoice(v.ShortName);
+  const complete = !fetched.length || fetched.some(online);
+  const voices = complete ? fetched : [...saved.filter(online), ...fetched];
+  const warn = !voices.some((v) => !isApiVoice(v.ShortName) && offline(v) === isOfflineVoice(current));
+  return { voices, complete, warn };
+}

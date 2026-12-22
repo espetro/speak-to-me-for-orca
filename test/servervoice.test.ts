@@ -136,3 +136,24 @@ test("serverSynthesize asks for no voice when only a model is set, and for a voi
   await say("api:af_sky", { model: "kokoro", voice: "" });
   assert.equal(bodies[2].voice, "af_sky");
 });
+
+test("a server voice is no sign that the online voices came: the saved ones stay and are asked for again", async () => {
+  const { freshVoices } = await import("../src/voices.ts");
+  const ava = { ShortName: "en-US-AvaNeural", Locale: "en-US", Gender: "Female" };
+  const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
+  const server = { ShortName: "api:alloy", Locale: "", Gender: "", FriendlyName: "alloy (server)" };
+  // Without the online list, the same with a server voice as without one.
+  for (const fetched of [[alex], [alex, server], [server]]) {
+    const kept = freshVoices(fetched, [ava, alex], ava.ShortName);
+    assert.deepEqual(kept.voices.map((v) => v.ShortName), ["en-US-AvaNeural", ...fetched.map((v) => v.ShortName)]);
+    assert.equal(kept.complete, false, "asked for again next time");
+    assert.equal(kept.warn, false, "the saved online voice is still listed");
+    // Nothing saved yet: the person is told the online voices did not load.
+    assert.equal(freshVoices(fetched, [], ava.ShortName).warn, true);
+  }
+  // The online list came: it replaces the saved one.
+  const fresh = freshVoices([ava, alex, server], [], ava.ShortName);
+  assert.equal(fresh.complete, true);
+  assert.equal(fresh.warn, false);
+  assert.equal(fresh.voices.length, 3);
+});

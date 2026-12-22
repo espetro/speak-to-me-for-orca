@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices } from "../src/voices.ts";
+import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -1414,13 +1414,11 @@ async function loadVoices() {
   if (cached?.voices.length) showVoices(cached.voices);
   if (cached && Date.now() - cached.at < VOICES_MAX_AGE_MS) return;
   try {
-    let voices = await request<Voice[]>("voices");
-    // Only offline voices came back: the online service is unreachable. Keep the saved online ones with them, and ask again next time (at: 0).
-    const offline = voices.length > 0 && voices.every(isOffline);
-    if (offline) voices = [...(cached?.voices ?? []).filter((v) => !isOffline(v)), ...voices];
-    save("voices2", { at: offline ? 0 : Date.now(), voices });
+    // Only offline and server voices came back: the online service is unreachable. Keep the saved online ones with them, and ask again next time (at: 0).
+    const { voices, complete, warn } = freshVoices(await request<Voice[]>("voices"), cached?.voices ?? [], settings.voice);
+    save("voices2", { at: complete ? Date.now() : 0, voices });
     showVoices(voices);
-    if (!voices.some((v) => isOffline(v) === isOfflineVoice(settings.voice))) setStatus("Could not load the online voices. The offline ones work without a connection.", true);
+    if (warn) setStatus("Could not load the online voices. The offline ones work without a connection.", true);
   } catch (error) {
     if (cached) return;
     ui.voice.replaceChildren(new Option(settings.voice, settings.voice));
