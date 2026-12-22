@@ -11,13 +11,13 @@ import { join } from "node:path";
 export const WIN = "win:";
 export const isWindowsVoice = (voice: string) => voice.startsWith(WIN);
 
-/** Values reach the script as environment variables, so nothing in them is parsed as PowerShell. */
-const run = (script: string, env: Record<string, string> = {}) =>
+/** Values reach the script as environment variables, so nothing in them is parsed as PowerShell. `signal` ends it. */
+const run = (script: string, env: Record<string, string> = {}, signal?: AbortSignal) =>
   new Promise<string>((resolve, reject) =>
     execFile(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-      { windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env } },
+      { windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env }, signal },
       (error, stdout, stderr) => (error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout)),
     ),
   );
@@ -54,13 +54,14 @@ function sapiRate(rate: string): number {
 const sapiVolume = (volume: string) => Math.max(0, Math.min(100, Math.round(100 * (1 + (Number.parseFloat(volume) || 0) / 100))));
 
 let n = 0;
-/** Speaks `text` into a WAV file and returns its bytes. */
-export async function windowsSynthesize(text: string, prosody: { voice: string; rate: string; volume: string }): Promise<Buffer> {
+/** Speaks `text` into a WAV file and returns its bytes. `signal` stops PowerShell; one already ended starts none. */
+export async function windowsSynthesize(text: string, prosody: { voice: string; rate: string; volume: string }, signal?: AbortSignal): Promise<Buffer> {
   const base = join(tmpdir(), `speak-to-me-win-${process.pid}-${n++}`);
   const textFile = `${base}.txt`;
   const wavFile = `${base}.wav`;
   await writeFile(textFile, text, "utf8");
   try {
+    signal?.throwIfAborted();
     await run(
       "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
         "try { $s.SelectVoice($env:WS_VOICE); $s.Rate = [int]$env:WS_RATE; $s.Volume = [int]$env:WS_VOLUME; $s.SetOutputToWaveFile($env:WS_OUT); " +
@@ -72,6 +73,7 @@ export async function windowsSynthesize(text: string, prosody: { voice: string; 
         WS_VOLUME: String(sapiVolume(prosody.volume)),
         WS_OUT: wavFile,
       },
+      signal,
     );
     return await readFile(wavFile);
   } finally {

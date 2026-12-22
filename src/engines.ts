@@ -432,7 +432,7 @@ export { isWindowsVoice };
 export async function offlineSynthesize(text: string, prosody: Prosody, signal?: AbortSignal): Promise<Clip> {
   const voice = prosody.voice;
   const audio = isWindowsVoice(voice)
-    ? await windowsSynthesize(text, prosody)
+    ? await windowsSynthesize(text, prosody, signal)
     : isSayVoice(voice)
       ? await saySynthesize(text, prosody, signal)
       : isPocketVoice(voice)
