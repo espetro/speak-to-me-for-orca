@@ -97,14 +97,14 @@ test("the worker answers the voices with the lists that did not come", posix, as
     await withEnv({ PATH: `${failing}${delimiter}${empty}`, SPEAK_TO_ME_TTS_CMD: "piper {out}" }, async () => {
       const answer = await voices();
       assert.deepEqual(answer.voices.map((v) => v.ShortName), ["custom:default"]);
-      assert.deepEqual(answer.failed, ["edge", "flite"]);
+      assert.deepEqual(answer.failed, ["edge", ...sayFails, "flite"]);
     });
-    // Everything came: nothing failed.
+    // Everything came: nothing failed (but say on macOS).
     net.fetch = (async () => new Response(JSON.stringify([ava]))) as typeof fetch;
     await withEnv({ PATH: empty }, async () => {
       const answer = await voices();
       assert.deepEqual(answer.voices.map((v) => v.ShortName), [ava.ShortName]);
-      assert.deepEqual(answer.failed, []);
+      assert.deepEqual(answer.failed, sayFails);
     });
   } finally {
     net.fetch = realFetch;
