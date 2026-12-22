@@ -867,7 +867,7 @@ test("a question jumps ahead of answers that have waited longer, and the waiting
     },
     log: () => {},
   });
-  background.panelPulse(false, prefs);
+  background.panelPulse(false, { ...(prefs as object), questionsFirst: true } as never);
   try {
     await run(2);
     // P's answer is read first and hangs; R's answer waits behind it.
@@ -921,7 +921,7 @@ test("a reply that waited long is introduced with its age", async () => {
     },
     log: () => {},
   });
-  background.panelPulse(false, prefs);
+  background.panelPulse(false, { ...(prefs as object), sayWaited: true } as never);
   try {
     await run(2);
     replies.PA = [reply("PA", "1")];
@@ -963,7 +963,7 @@ test("questions rise in pitch and notes run faster", async () => {
     const ni = spoken.findIndex((t) => t.includes("halfway there"));
     assert.ok(ni >= 0, `the note was read: ${JSON.stringify(spoken)}`);
     assert.equal(prosodies[ni].rate, "+15%");
-  });
+  }, { toneByKind: true });
 });
 
 test("voice timings are logged once per reply, only when the setting is on", { skip: process.platform !== "darwin" }, async () => {
@@ -996,3 +996,101 @@ test("notes are read when the saved settings do not say either way", () =>
     await run(4);
     assert.ok(spoken.some((s) => s.includes("Checking the logs now")), `the note was read: ${JSON.stringify(spoken)}`);
   }, { notes: undefined }));
+
+/** Two chats: P's answer hangs while R's answer waits `seconds`, then R gains a question if asked; what is read, in order. */
+async function waitingBehind(now: number, overrides: Record<string, unknown>, seconds: number, question: boolean) {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = 1;
+  const replies: Record<string, Reply[]> = { P: [], R: [] };
+  const spoken: string[] = [];
+  const ids = [`P${now}`, `R${now}`];
+  background.start({
+    chats: async () => ids.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(ids.map((id) => [id, String(revision)])),
+    chatReplies: async (id) => replies[id[0]],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: `chat:${ids[0]}`, fingerprint: "" }),
+    replies: async () => replies.P,
+    speak: () => new Promise(() => {}),
+    synth: (text) => {
+      spoken.push(text);
+      return new Promise(() => {});
+    },
+    log: () => {},
+  });
+  background.panelPulse(false, { ...(prefs as object), ...overrides } as never);
+  try {
+    await run(2);
+    replies.P = [{ ...reply(ids[0], "1"), answer: "Answer in P.", full: "Answer in P." }];
+    revision++;
+    await run(5);
+    replies.R = [{ ...reply(ids[1], "1"), answer: "Answer in R.", full: "Answer in R." }];
+    revision++;
+    await run(seconds);
+    if (question) {
+      replies.R = [{ ...reply(ids[1], "1"), answer: "Answer in R.", full: "Answer in R.", interrupts: ["Continue?"] } as Reply];
+      revision++;
+      await run(2);
+    }
+    background.stopReading();
+    await run(3);
+    return spoken;
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+}
+
+test("with questions first off, a question waits its turn behind older answers", async () => {
+  const spoken = await waitingBehind(54_000_000, {}, 3, true);
+  const question = spoken.findIndex((t) => t.includes("Continue?"));
+  const answerR = spoken.findIndex((t) => t.includes("Answer in R"));
+  assert.ok(answerR > 0, `R's answer was read after P's: ${JSON.stringify(spoken)}`);
+  assert.ok(question === -1 || answerR < question, `the older answer comes first: ${JSON.stringify(spoken)}`);
+});
+
+test("with questions first on, the question is read before the older answer", async () => {
+  const spoken = await waitingBehind(56_000_000, { questionsFirst: true }, 3, true);
+  const question = spoken.findIndex((t) => t.includes("Continue?"));
+  const answerR = spoken.findIndex((t) => t.includes("Answer in R"));
+  assert.ok(question > 0, `the question was read after P's: ${JSON.stringify(spoken)}`);
+  assert.ok(answerR === -1 || question < answerR, `the question comes first: ${JSON.stringify(spoken)}`);
+});
+
+test("with saying the wait off, a reply that waited long is introduced by name only", async () => {
+  const spoken = await waitingBehind(58_000_000, {}, 95, false);
+  const answerR = spoken.find((t) => t.includes("Answer in R"));
+  assert.ok(answerR, `R was read: ${JSON.stringify(spoken)}`);
+  assert.match(answerR, /^From R58000000\. Answer in R\./);
+});
+
+test("with saying the wait on, a reply that waited long says how long", async () => {
+  const spoken = await waitingBehind(60_000_000, { sayWaited: true }, 95, false);
+  const answerR = spoken.find((t) => t.includes("Answer in R"));
+  assert.ok(answerR, `R was read: ${JSON.stringify(spoken)}`);
+  assert.match(answerR, /^From R60000000, \d+ minutes ago\. Answer in R\./);
+});
+
+test("with the tone by kind off, questions and notes keep the person's pitch and speed", () =>
+  oneChat("QO", 62_000_000, async ({ run, answer, spoken, prosodies }) => {
+    await run(2);
+    answer({ ...reply("QO", "1"), interrupts: ["Continue?"], answer: "Working on it." } as Reply);
+    await run(4);
+    const qi = spoken.findIndex((t) => t.includes("Continue?"));
+    assert.ok(qi >= 0, `the question was read: ${JSON.stringify(spoken)}`);
+    assert.deepEqual(prosodies[qi], { pitch: "+0Hz", rate: "+0%" });
+    background.stopReading();
+    await run(3);
+    background.stopReading();
+    answer({ ...reply("QO", "2"), ready: false, done: false, idle: false, notes: ["halfway there"], answer: "" } as unknown as Reply);
+    await run(4);
+    const ni = spoken.findIndex((t) => t.includes("halfway there"));
+    assert.ok(ni >= 0, `the note was read: ${JSON.stringify(spoken)}`);
+    assert.deepEqual(prosodies[ni], { pitch: "+0Hz", rate: "+0%" });
+  }));

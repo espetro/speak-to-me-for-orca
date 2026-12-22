@@ -24,6 +24,12 @@ export type Prefs = {
   notes?: boolean;
   /** The TTS server the "api:" voices speak with, set in the panel. */
   apiTts?: ServerConfig;
+  /** Advanced, off unless turned on: a question the agent waits on is read before older replies. */
+  questionsFirst?: boolean;
+  /** Advanced, off unless turned on: a reply that waited over ninety seconds says how long in its intro. */
+  sayWaited?: boolean;
+  /** Advanced, off unless turned on: questions read a little higher, notes a little faster. */
+  toneByKind?: boolean;
   /** Log one timing line per reply (first audio, synthesis per piece, total). Off unless turned on. */
   metrics?: boolean;
   rules: SpeechRules;
@@ -552,10 +558,10 @@ async function tick() {
     // One on/off switch: the shortcut, the status bar item and the panel's switch all set `muted`.
     if (muted) return void (queue.length = 0);
     for (let i = queue.length - 1; i >= 0; i--) if (unwanted(queue[i])) queue.splice(i, 1);
-    // Questions jump the queue: the agent is parked waiting on the person, so its interrupt is read
-    // before older answers; everything else keeps first-in-first-out order.
+    // With "Questions first" on, questions jump the queue: the agent is parked waiting on the person,
+    // so its interrupt is read before older answers. Everything else keeps first-in-first-out order.
     const readyToRead = (q: Queued) => (retryAt.get(q.chat.id) ?? 0) <= Date.now();
-    const next = queue.find((q) => q.interrupt && readyToRead(q)) ?? queue.find(readyToRead);
+    const next = (prefs.questionsFirst ? queue.find((q) => q.interrupt && readyToRead(q)) : undefined) ?? queue.find(readyToRead);
     if (!next || (!(next.note || next.interrupt) && Date.now() - next.at < SETTLE_MS)) return;
     trying = next.chat.id;
     const { reply: queued, chat, note, interrupt } = next;
@@ -590,11 +596,11 @@ async function tick() {
     remove();
     // Asked again: the bot or a word may have been muted during the lookups.
     if (wroteAgain || unwanted({ ...next, reply })) return;
-    // Replies from a chat other than the one on screen say whose they are first, and how long they
-    // waited when it has been a while: with several sessions running, "From charly, three minutes ago"
-    // is what ties the voice back to the agent.
+    // Replies from a chat other than the one on screen say whose they are first, and, with "Say how
+    // long it waited" on, how long they waited when it has been a while: with several sessions
+    // running, "From charly, three minutes ago" is what ties the voice back to the agent.
     const waited = Date.now() - next.since;
-    const ago = waited >= 90_000 ? `, ${timeAgo(waited)}` : "";
+    const ago = prefs.sayWaited && waited >= 90_000 ? `, ${timeAgo(waited)}` : "";
     const from = conversationId === chat.id || introduced.has(reply.id) ? "" : `From ${botName(chat)}${ago}. `;
     deps.log(`Speak to Me: reading ${note ? "a note from " : interrupt ? "a question from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
@@ -697,12 +703,14 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const voice = options.voice ?? prefs.voice;
   const parts = pieces(from + body);
   // The language overrides the global voice's language; a bot's own voice keeps its own.
-  // Questions rise a little in pitch, notes run a little faster: with several sessions read one after
-  // another, the delivery itself says what kind of thing is being read before the words land.
+  // With "Questions higher, notes faster" on, questions rise a little in pitch and notes run a little
+  // faster: with several sessions read one after another, the delivery itself says what kind of
+  // thing is being read before the words land.
+  const tone = prefs.toneByKind ? options.tone : undefined;
   const prosody = {
     voice,
-    rate: options.tone === "note" ? shifted(rate, 15, "%") : rate,
-    pitch: options.tone === "question" ? shifted(pitch, 15, "Hz") : pitch,
+    rate: tone === "note" ? shifted(rate, 15, "%") : rate,
+    pitch: tone === "question" ? shifted(pitch, 15, "Hz") : pitch,
     volume,
     lang: voice === prefs.voice ? lang : undefined,
     server: prefs.apiTts,

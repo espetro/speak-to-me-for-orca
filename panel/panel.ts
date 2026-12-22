@@ -53,6 +53,12 @@ const defaults = {
   favourites: [] as string[],
   /** The OpenAI-compatible TTS server behind "api:" voices; an empty url turns it off. */
   apiTts: { url: "", key: "", model: "", voice: "" },
+  /** Advanced, for several sessions at once; all off unless turned on. A question an agent waits on is read before older replies. */
+  questionsFirst: false,
+  /** A reply that waited over a minute and a half says how long in its intro. */
+  sayWaited: false,
+  /** Questions a little higher, notes a little faster than answers. */
+  toneByKind: false,
   /** One timing line per reply in the plugin log. */
   metrics: false,
 };
@@ -689,6 +695,9 @@ async function pulse() {
         botVoices: settings.botVoices,
         ...(settings.lang ? { lang: settings.lang } : {}),
         apiTts: settings.apiTts,
+        questionsFirst: settings.questionsFirst,
+        sayWaited: settings.sayWaited,
+        toneByKind: settings.toneByKind,
         metrics: settings.metrics,
         rate: signed(settings.rate, "%"),
         pitch: signed(settings.pitch, "Hz"),
@@ -817,6 +826,9 @@ function paint(key: Slider, value: number) {
   if (key === "rate") for (const chip of $("presets").children) chip.setAttribute("aria-pressed", String(Number((chip as HTMLElement).dataset.rate) === value));
 }
 
+/** The switches under Advanced; each id is its setting's name. */
+const ADVANCED = ["questionsFirst", "sayWaited", "toneByKind", "metrics"] as const;
+
 function renderSettings() {
   $<HTMLButtonElement>("tuning-reset").hidden = !settings.rate && !settings.pitch && !settings.volume;
   for (const key of Object.keys(sliders) as Slider[]) {
@@ -824,7 +836,7 @@ function renderSettings() {
     paint(key, settings[key]);
   }
   $<HTMLInputElement>("wordHighlight").checked = settings.wordHighlight;
-  $<HTMLInputElement>("metrics").checked = settings.metrics;
+  for (const key of ADVANCED) $<HTMLInputElement>(key).checked = settings[key];
   $<HTMLSelectElement>("notes").value = settings.notes ? "notes" : "answer";
   $<HTMLInputElement>("barBot").value = String(settings.barBot);
   $<HTMLInputElement>("barTitle").value = String(settings.barTitle);
@@ -889,7 +901,7 @@ $<HTMLInputElement>("autoRead").addEventListener("change", (e) => {
   request("setMuted", { muted: !(e.target as HTMLInputElement).checked }).catch((error) => setStatus(errorText(error), true));
 });
 $<HTMLInputElement>("wordHighlight").addEventListener("change", (e) => setSettings({ wordHighlight: (e.target as HTMLInputElement).checked }));
-$<HTMLInputElement>("metrics").addEventListener("change", (e) => setSettings({ metrics: (e.target as HTMLInputElement).checked }));
+for (const key of ADVANCED) $<HTMLInputElement>(key).addEventListener("change", (e) => setSettings({ [key]: (e.target as HTMLInputElement).checked }));
 for (const key of ["barBot", "barTitle"] as const) {
   $<HTMLInputElement>(key).addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;

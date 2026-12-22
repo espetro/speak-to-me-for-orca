@@ -91,11 +91,10 @@
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
           </label>
           <label class="row"><span>Highlight each word</span><input id="wordHighlight" class="switch" type="checkbox" role="switch" /></label>
-          <label class="row"><span>Log voice timings</span><input id="metrics" class="switch" type="checkbox" role="switch" /></label>
           <label class="row"><span>Bot name in status bar</span><input id="barBot" type="number" min="0" max="64" step="1" inputmode="numeric" /></label>
           <label class="row"><span>Chat title in status bar</span><input id="barTitle" type="number" min="0" max="64" step="1" inputmode="numeric" /></label>
         </div>
-        <p class="help">While a reply is read, the status bar names its chat. These set how many characters of each part it shows; 0 leaves that part out. Voice timings write one line per reply to the plugin log (first audio, synthesis per piece, total) for comparing voices and servers; they are off unless turned on here.</p>
+        <p class="help">While a reply is read, the status bar names its chat. These set how many characters of each part it shows; 0 leaves that part out.</p>
         <details>
           <summary>Code, links and tables<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
           <div class="rows more-body">
@@ -134,6 +133,16 @@
               <option value="mention">Mention it</option>
             </select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
           </label>
+          </div>
+        </details>
+        <details>
+          <summary>Advanced<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></summary>
+          <div class="rows more-body">
+          <label class="row"><span>Questions first</span><input id="questionsFirst" class="switch" type="checkbox" role="switch" /></label>
+          <label class="row"><span>Say how long it waited</span><input id="sayWaited" class="switch" type="checkbox" role="switch" /></label>
+          <label class="row"><span>Questions higher, notes faster</span><input id="toneByKind" class="switch" type="checkbox" role="switch" /></label>
+          <label class="row"><span>Log voice timings</span><input id="metrics" class="switch" type="checkbox" role="switch" /></label>
+          <p class="help">For several sessions at once. Questions first reads a question an agent is waiting on before older replies. Say how long it waited adds the wait to a reply that waited over a minute and a half ("From charly, three minutes ago"). Questions higher, notes faster reads questions a touch higher and notes a touch faster than answers. Voice timings write one line per reply to the plugin log (first audio, synthesis per piece, total) for comparing voices and servers. All are off unless turned on here.</p>
           </div>
         </details>
       </div>
