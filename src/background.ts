@@ -61,8 +61,8 @@ type Deps = {
   replies: (conversationId: string) => Promise<Reply[]>;
   speak: (input: unknown, signal?: AbortSignal) => Promise<{ audio: string; boundaries: { offset: number; duration: number }[]; format?: string }>;
   log: (message: string) => void;
-  /** Speech without the panel's one-at-a-time queue, so pieces can be made side by side. */
-  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string; lang?: string }) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[]; format?: AudioFormat }>;
+  /** Speech without the panel's one-at-a-time queue, so pieces can be made side by side. `signal` ends it with the reading. */
+  synth: (text: string, prosody: { voice: string; rate: string; pitch: string; volume: string; lang?: string }, signal?: AbortSignal) => Promise<{ audio: Uint8Array; boundaries: { offset: number; duration: number }[]; format?: AudioFormat }>;
 };
 
 const TICK_MS = 1_000;
@@ -95,6 +95,8 @@ function openOwn(file: string, flags: number): number {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile() || (process.getuid && stats.uid !== process.getuid())) throw new Error(`${file} is not this user's own file`);
+    // A second name for one of this user's files (a hard link someone else made in the temp folder): not ours to overwrite.
+    if (stats.nlink !== 1) throw new Error(`${file} has other links`);
     if (stats.mode & 0o077) fchmodSync(fd, 0o600);
     return fd;
   } catch (error) {
@@ -213,7 +215,8 @@ export function panelPlays(id: string | undefined, finished = true, sounded = tr
   const known = chat ?? (panelShown?.chatId === chatId ? panelShown.chat : undefined);
   panelShown = { chatId, label, chat: known };
   showSpeaking();
-  if (sounded) interrupted = undefined;
+  // The panel plays the reply, not its question: a question cut off here is read again once the panel is done.
+  if (sounded && !interrupted?.interrupt) interrupted = undefined;
   if (finished && sounded) heard(id); // one still being written is read when it is done
 }
 /** A panel closed while it played says nothing more; its missing pulses do. */
@@ -416,13 +419,30 @@ const botNames = new Map<string, { name: string; at: number }>();
 
 /** History maps grow with every reply ever seen; past this they forget their oldest entries. */
 const HISTORY_CAP = 4_000;
-const capSet = <T>(set: Set<T>) => {
-  if (set.size <= HISTORY_CAP) return;
-  for (const v of set) {
-    set.delete(v);
-    if (set.size <= HISTORY_CAP - 1_000) break;
+/**
+ * Every reply the history knows, the one seen last at the end. Past the cap the replies seen longest ago
+ * are forgotten everywhere at once, and their chat keeps the start time of the newest one it forgot: a
+ * reply of that chat no newer than that was already dealt with, so a later change in an old chat does not
+ * read its past answers, notes and questions again, and the history still stays this size.
+ */
+const history = new Map<string, { chat: string; at: number }>();
+const forgottenUpTo = new Map<string, number>();
+function remember(r: Reply) {
+  history.delete(r.id);
+  history.set(r.id, { chat: r.conversationId, at: r.at });
+  if (history.size <= HISTORY_CAP) return;
+  for (const [id, { chat, at }] of history) {
+    history.delete(id);
+    settled.delete(id);
+    notesQueued.delete(id);
+    interruptsQueued.delete(id);
+    introduced.delete(id);
+    forgottenUpTo.set(chat, Math.max(forgottenUpTo.get(chat) ?? at, at));
+    if (history.size <= HISTORY_CAP - 1_000) break;
   }
-};
+}
+/** Seen before and forgotten since: nothing of it is new. */
+const forgotten = (r: Reply) => !history.has(r.id) && r.at <= (forgottenUpTo.get(r.conversationId) ?? -Infinity);
 const capMap = <K, V>(map: Map<K, V>) => {
   if (map.size <= HISTORY_CAP) return;
   for (const k of map.keys()) {
@@ -521,6 +541,8 @@ async function tick() {
       if (newest && !isReady(newest) && !newest.idle) pending.add(chat.id);
       else pending.delete(chat.id);
       for (const r of list) {
+        if (forgotten(r)) continue;
+        remember(r);
         // A chat made since then can have its first answer before it is first seen here: that one is new.
         const old = first && r.at <= startedAt;
         // Notes the agent finished while still working are read straight away, in order.
@@ -528,7 +550,6 @@ async function tick() {
         const notes = r.notes ?? [];
         if (notes.length > had) {
           notesQueued.set(r.id, notes.length);
-          capMap(notesQueued);
           if (!old && !r.fromAgent && !settled.has(r.id) && (prefs.notes ?? true))
             for (const note of notes.slice(had)) queue.push({ reply: r, chat, at: 0, since: Date.now(), note });
         }
@@ -538,14 +559,12 @@ async function tick() {
         const hadI = interruptsQueued.get(r.id) ?? 0;
         if (interrupts.length > hadI) {
           interruptsQueued.set(r.id, interrupts.length);
-          capMap(interruptsQueued);
           if (!old && !r.fromAgent)
             for (const interrupt of interrupts.slice(hadI))
               if (!r.answer.includes(interrupt)) queue.push({ reply: r, chat, at: 0, since: Date.now(), interrupt });
         }
         if (!isReady(r) || settled.has(r.id)) continue;
         settled.add(r.id);
-        capSet(settled);
         // Only replies to the person: a bot answering another agent's mail is not read out.
         if (old || r.fromAgent) continue;
         const at = queue.findIndex((q) => q.chat.id === chat.id && !q.note && !q.interrupt);
@@ -587,6 +606,10 @@ async function tick() {
       }
       if (now.answer !== queued.answer) return void Object.assign(next, { reply: now, at: Date.now() });
       reply = now;
+    } else if (interrupt) {
+      // Answered or cancelled while it waited (a choice picked in Orca): looked at again right before it is read.
+      const now = (await deps.chatReplies(sid, chat.epoch)).find((r) => r.id === queued.id);
+      if (!now?.interrupts?.includes(interrupt)) return void remove();
     }
     const { conversationId } = await deps.pulse(prefs.wanted);
     const wroteAgain = (await deps.lastAsked(sid)) > asked;
@@ -656,6 +679,7 @@ export async function readLatest() {
     const { reply, note, interrupt } = queue[i];
     if (reply.id === latest.id && !interrupt && (note ? full : reply.answer === latest.answer)) queue.splice(i, 1);
   }
+  remember(latest);
   if (isReady(latest)) settled.add(latest.id); // finished but not queued yet: it would be read a second time
   readingItem = undefined;
   const chat = chats.find((c) => c.id === conversationId);
@@ -685,7 +709,7 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!/[\p{L}\p{N}]/u.test(body)) return;
   const introducedNow = !introduced.has(reply.id);
   introduced.add(reply.id);
-  capSet(introduced);
+  remember(reply);
   /** Nothing was heard: try later if there are tries left, else say so in the status bar. */
   const unread = (error: Error) => {
     if (introducedNow) introduced.delete(reply.id);
@@ -723,10 +747,10 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   const make = async (t: string) => {
     const started = Date.now();
     try {
-      return await deps!.synth(t, prosody);
+      return await deps!.synth(t, prosody, signal);
     } catch {
       if (signal.aborted) throw new Error("cancelled");
-      return deps!.synth(t, prosody); // one retry
+      return deps!.synth(t, prosody, signal); // one retry
     } finally {
       synthMs.push(Date.now() - started);
     }

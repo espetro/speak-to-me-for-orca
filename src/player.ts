@@ -61,7 +61,10 @@ function failure(child: ChildProcess, code: number | null, sounded: boolean, hea
 const MAC = process.platform === "darwin";
 const LINUX = process.platform === "linux";
 const FFPLAY = ["ffplay", "C:\\ffmpeg\\bin\\ffplay.exe"];
-/** Linux audio players that need no ffmpeg; tried for one-file playback when ffplay is absent. */
+/**
+ * Linux audio players that need no ffmpeg; tried for one-file WAV playback when ffplay is absent. None
+ * of them is known to decode MP3 (aplay plays it as noise), so MP3 is left to ffplay alone.
+ */
 const LINUX_PLAYERS = ["paplay", "aplay", "pw-play"];
 const FFMPEG_FORMAT: Record<AudioFormat, string> = { mp3: "mp3", wav: "wav" };
 
@@ -159,8 +162,9 @@ type Candidate = { exe: string; args: string[]; clocked: boolean };
 /**
  * Plays one encoded buffer to its end. `seconds` trims it (used for the trailing-silence cut on
  * Edge MP3s); `heardBefore` marks clips after the first so a mid-reply failure still counts as
- * partially heard. ffplay goes first; on Linux the system players follow, so a machine without
- * ffmpeg still makes sound for the offline engines' WAV files.
+ * partially heard. ffplay goes first; on Linux the system players follow for WAV, so a machine
+ * without ffmpeg still makes sound for the offline engines' WAV files. An online voice's MP3 there
+ * makes no sound at all and says to install ffmpeg.
  */
 export async function playOnce(audio: Buffer, seconds: number | undefined, signal: AbortSignal, format: AudioFormat = "mp3", heardBefore = false): Promise<void> {
   const file = join(tmpdir(), `speak-to-me-${randomUUID()}.${format}`);
@@ -169,7 +173,7 @@ export async function playOnce(audio: Buffer, seconds: number | undefined, signa
     ? [{ exe: "/usr/bin/afplay", args: [file], clocked: false }]
     : [
         ...FFPLAY.map((exe) => ({ exe, args: ffArgs, clocked: true })),
-        ...(LINUX ? LINUX_PLAYERS.map((exe) => ({ exe, args: [file], clocked: false })) : []),
+        ...(LINUX && format === "wav" ? LINUX_PLAYERS.map((exe) => ({ exe, args: [file], clocked: false })) : []),
       ];
   try {
     await writeFile(file, audio, { mode: 0o600, flag: "wx" }); // only its owner can read it
@@ -189,6 +193,7 @@ export async function playOnce(audio: Buffer, seconds: number | undefined, signa
       });
       if (ok) return;
     }
+    if (LINUX && format === "mp3") throw new PlayerError("ffplay was not found: install ffmpeg to hear the online voices", heardBefore, true);
     throw new PlayerError(`${MAC ? "afplay" : "ffplay or a system audio player"} was not found`, heardBefore, true);
   } finally {
     unlink(file).catch(() => {});

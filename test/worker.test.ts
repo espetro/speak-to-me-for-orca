@@ -53,3 +53,20 @@ test("a slow server voice does not hold up offline voices", async (t) => {
   await Promise.all([slow, offline]);
   assert.deepEqual(done, ["offline", "server"]);
 });
+
+test("the background reader's speech ends with its signal", async (t) => {
+  const { synth } = await import("../src/worker.ts");
+  let asked = 0;
+  const server = createServer((_req, res) => {
+    asked++;
+    res.writeHead(200, { "content-type": "audio/wav" });
+    res.end(new Uint8Array([0x52, 0x49, 0x46, 0x46]));
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const url = `http://localhost:${(server.address() as { port: number }).port}`;
+  const stopped = new AbortController();
+  stopped.abort();
+  await assert.rejects(synth("hello", input("hello", "api:alloy", url), stopped.signal), /cancelled/);
+  assert.equal(asked, 0, "nothing was sent for a reading already stopped");
+});

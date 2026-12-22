@@ -1094,3 +1094,139 @@ test("with the tone by kind off, questions and notes keep the person's pitch and
     assert.ok(ni >= 0, `the note was read: ${JSON.stringify(spoken)}`);
     assert.deepEqual(prosodies[ni], { pitch: "+0Hz", rate: "+0%" });
   }));
+
+test("past the history cap, a change in an old chat does not read its past answer, note and question again", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 70_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const revisions = new Map([["OLD", "1"], ["BIG", "1"]]);
+  const replies: Record<string, Reply[]> = { OLD: [], BIG: [] };
+  let listed = ["OLD"];
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => listed.map((id) => ({ id: `chat:${id}`, epoch: "e", title: id })),
+    revisions: async () => new Map(revisions),
+    chatReplies: async (id) => replies[id],
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:OLD", fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  const heardOld = () => spoken.filter((t) => /Old note|Old question|Old answer/.test(t)).length;
+  try {
+    await run(2);
+    replies.OLD = [{ ...reply("OLD", "1"), at: 70_001_000, notes: ["Old note."], interrupts: ["Old question?"], answer: "Old answer.", full: "Old answer." } as Reply];
+    revisions.set("OLD", "2");
+    for (let i = 0; i < 4; i++) await run(4), background.stopReading();
+    assert.equal(heardOld(), 3, `the note, the question and the answer were each read once: ${JSON.stringify(spoken)}`);
+    // A chat with more replies than the history keeps; every one has a note and a question too.
+    replies.BIG = Array.from({ length: 4_100 }, (_, i) => ({ ...reply("BIG", String(i)), notes: ["n"], interrupts: ["q?"] }) as Reply);
+    listed = ["OLD", "BIG"];
+    await run(7);
+    // Something changes in the old chat: nothing it said before is read again.
+    revisions.set("OLD", "3");
+    for (let i = 0; i < 4; i++) await run(4), background.stopReading();
+    assert.equal(heardOld(), 3, JSON.stringify(spoken.slice(-5)));
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("a question cut off by the panel playing its reply is read again once the panel is done", () =>
+  oneChat("QP", 72_000_000, async ({ run, answer, spoken }) => {
+    background.panelPulse(false, { ...(prefs as object), notes: false } as never);
+    await run(2);
+    answer({ ...reply("QP", "1"), answer: "Done here.", full: "Done here.", interrupts: ["Shall I go on?"] } as Reply);
+    await run(2);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 1);
+    // The person plays that reply in the panel while its question is read; the panel plays the answer, not the question.
+    background.panelPlays("chat:QP:1", true, true, "chat:QP");
+    await run(2);
+    background.panelPlays(undefined);
+    await run(3);
+    assert.equal(spoken.filter((s) => s.includes("Shall I go on")).length, 2, JSON.stringify(spoken));
+    assert.equal(spoken.filter((s) => s.includes("Done here")).length, 0, "the answer was heard in the panel");
+  }));
+
+test("a question answered while it waited is looked at again and not read", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 74_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = "1";
+  const asking = { ...reply("QR", "1"), done: false, ready: false, idle: false, answer: "", full: "", interrupts: ["Which colour?"] } as Reply;
+  let lists: Reply[][] = [[]];
+  const spoken: string[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:QR", epoch: "e", title: "QR" }],
+    revisions: async () => new Map([["QR", revision]]),
+    // The first lookup still shows the question; by the next one the person picked an answer in Orca.
+    chatReplies: async () => (lists.length > 1 ? lists.shift()! : lists[0]),
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:QR", fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (text) => (spoken.push(text), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    lists = [[asking], [{ ...asking, interrupts: undefined }]];
+    revision = "2";
+    await run(4);
+    assert.equal(spoken.filter((s) => s.includes("Which colour")).length, 0, JSON.stringify(spoken));
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});
+
+test("skipping a reply also ends the speech still being made for it", async () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 76_000_000 });
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      mock.timers.tick(1_000);
+      for (let k = 0; k < 50; k++) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let revision = "1";
+  let replies: Reply[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  background.start({
+    chats: async () => [{ id: "chat:SK", epoch: "e", title: "SK" }],
+    revisions: async () => new Map([["SK", revision]]),
+    chatReplies: async () => replies,
+    lastAsked: async () => 1,
+    pulse: async () => ({ conversationId: "chat:SK", fingerprint: "" }),
+    replies: async () => [],
+    speak: () => new Promise(() => {}),
+    synth: (_text, _prosody, signal) => (signals.push(signal), new Promise(() => {})),
+    log: () => {},
+  });
+  background.panelPulse(false, prefs);
+  try {
+    await run(2);
+    const long = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} is here to make several pieces.`).join(" ");
+    replies = [{ ...reply("SK", "1"), answer: long, full: long } as Reply];
+    revision = "2";
+    await run(5);
+    assert.ok(signals.length > 1, "several pieces were being made");
+    background.skip();
+    assert.ok(signals.every((s) => s?.aborted), "every piece's speech was told to stop");
+  } finally {
+    background.stop();
+    mock.timers.reset();
+  }
+});

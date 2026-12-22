@@ -59,3 +59,36 @@ test("parseEspeakVoices reads the id column and a display name", () => {
     ],
   );
 });
+
+test("sherpa lists a Piper model with only espeak-ng-data, passes only what the model has, and never takes the text for an option", async () => {
+  const { mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { sherpaArgs, sherpaModels } = await import("../src/engines.ts");
+  const root = mkdtempSync(join(tmpdir(), "speak-to-me-sherpa-"));
+  const model = (name: string, files: string[], dirs: string[] = []) => {
+    mkdirSync(join(root, name));
+    for (const f of ["voice.onnx", "tokens.txt", ...files]) writeFileSync(join(root, name, f), "");
+    for (const d of dirs) mkdirSync(join(root, name, d));
+    return join(root, name);
+  };
+  const piper = model("piper", [], ["espeak-ng-data"]);
+  const vits = model("vits", ["lexicon.txt"]);
+  model("neither", []);
+  const before = process.env.SPEAK_TO_ME_SHERPA_MODELS;
+  process.env.SPEAK_TO_ME_SHERPA_MODELS = root;
+  try {
+    assert.deepEqual(sherpaModels().map((m) => m.name).sort(), ["piper", "vits"]);
+  } finally {
+    if (before === undefined) delete process.env.SPEAK_TO_ME_SHERPA_MODELS;
+    else process.env.SPEAK_TO_ME_SHERPA_MODELS = before;
+  }
+  const piperArgs = sherpaArgs(piper, "Hello.", "+0%", "out.wav");
+  assert.ok(!piperArgs.some((a) => a.startsWith("--vits-lexicon=")), "no lexicon the model does not have");
+  assert.ok(piperArgs.includes(`--vits-data-dir=${join(piper, "espeak-ng-data")}`));
+  const vitsArgs = sherpaArgs(vits, "Hello.", "+0%", "out.wav");
+  assert.ok(vitsArgs.includes(`--vits-lexicon=${join(vits, "lexicon.txt")}`));
+  assert.ok(!vitsArgs.some((a) => a.startsWith("--vits-data-dir=")));
+  for (const text of ["--help", "-v loud", "--output-filename=/tmp/x.wav"]) assert.ok(!sherpaArgs(vits, text, "+0%", "out.wav").at(-1)!.startsWith("-"), text);
+  assert.equal(sherpaArgs(vits, "Hello.", "+0%", "out.wav").at(-1), "Hello.");
+});

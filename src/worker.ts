@@ -95,6 +95,17 @@ export async function speak(input: unknown, signal?: AbortSignal) {
   });
 }
 
+/**
+ * Speech for the reader in the background, outside the line above. Stopping or skipping aborts
+ * `signal`, which ends a server request or an offline engine with it. Edge's socket takes no signal.
+ */
+export const synth = (text: string, prosody: Prosody, signal?: AbortSignal) =>
+  isApiVoice(prosody.voice)
+    ? serverSynthesize(text, prosody as Prosody, signal)
+    : isOfflineVoice(prosody.voice)
+      ? offlineSynthesize(text, prosody as Prosody, signal)
+      : synthesize(text, prosody as Prosody);
+
 // ---------- replies ----------
 
 type Known = chat.ChatConversation | terminal.TranscriptConversation;
@@ -266,12 +277,7 @@ const activate: Activate = (orca) => {
     replies: (conversationId) => replies({ conversationId }),
     speak,
     log: (message) => orca.log(message),
-    synth: (text, prosody) =>
-      isApiVoice(prosody.voice)
-        ? serverSynthesize(text, prosody as Prosody)
-        : isOfflineVoice(prosody.voice)
-          ? offlineSynthesize(text, prosody as Prosody)
-          : synthesize(text, prosody as Prosody),
+    synth,
   });
   // The panel owns playback (audio needs its page), so the shortcut only tells it to act.
   const latest = () => {

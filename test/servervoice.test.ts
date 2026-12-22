@@ -157,3 +157,28 @@ test("a server voice is no sign that the online voices came: the saved ones stay
   assert.equal(fresh.warn, false);
   assert.equal(fresh.voices.length, 3);
 });
+
+test("a saved voice that is gone gives way to one of its own class, never across classes or for a language filter", async () => {
+  const { replacementVoice } = await import("../src/voices.ts");
+  const ava = { ShortName: "en-US-AvaNeural", Locale: "en-US", Gender: "Female" };
+  const seoyeon = { ShortName: "ko-KR-SunHiNeural", Locale: "ko-KR", Gender: "Female" };
+  const zira = { ShortName: "win:Microsoft Zira Desktop", Locale: "en-US", Gender: "", Offline: true };
+  const alex = { ShortName: "say:Alex", Locale: "en-US", Gender: "", Offline: true };
+  const piper = { ShortName: "sherpa:piper-en", Locale: "", Gender: "", Offline: true };
+  const server = { ShortName: "api:alloy", Locale: "", Gender: "", FriendlyName: "alloy (server)" };
+  // Still listed: kept, whatever the language filter says.
+  assert.equal(replacementVoice([ava, seoyeon, zira], ava.ShortName, "ko"), undefined);
+  // A removed Windows voice: another of this computer's, the same engine first, never an online one.
+  assert.equal(replacementVoice([ava, piper, zira], "win:Microsoft David Desktop"), zira.ShortName);
+  assert.equal(replacementVoice([ava, piper], "win:Microsoft David Desktop"), piper.ShortName);
+  assert.equal(replacementVoice([ava, server], "say:Daniel"), undefined);
+  assert.equal(replacementVoice([ava, alex], "say:Daniel"), alex.ShortName);
+  // A dropped Edge voice: another online one, never one of this computer's or the server's.
+  assert.equal(replacementVoice([zira, ava], "en-US-JennyNeural"), ava.ShortName);
+  assert.equal(replacementVoice([zira, server], "en-US-JennyNeural"), undefined, "no online list: nothing changes");
+  // The language filter only orders the candidates.
+  assert.equal(replacementVoice([ava, seoyeon], "en-US-JennyNeural", "ko"), seoyeon.ShortName);
+  // A server voice is never swapped.
+  assert.equal(replacementVoice([ava, zira], "api:nova"), undefined);
+  assert.equal(replacementVoice([], ava.ShortName), undefined);
+});

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -49,4 +49,14 @@ test("a link in place of the settings file is neither read nor written through",
   background.panelPulse(false, prefs("en-US-AvaNeural"));
   assert.equal(readFileSync(target, "utf8"), planted, "nothing is written where the link points");
   assert.ok(lstatSync(file).isSymbolicLink());
+});
+
+test("a hard link to one of this user's files in place of the settings file is neither read nor written", posix, async () => {
+  const target = join(mkdtempSync(join(tmpdir(), "speak-to-me-mine-")), "my-own.json");
+  const mine = JSON.stringify(prefs("my-own-voice"));
+  writeFileSync(target, mine);
+  const { background, loaded } = await fresh("hardlink", (file) => linkSync(target, file));
+  assert.equal(loaded, undefined, "settings behind a second link are not loaded");
+  background.panelPulse(false, prefs("en-US-AvaNeural"));
+  assert.equal(readFileSync(target, "utf8"), mine, "the linked file is not overwritten");
 });

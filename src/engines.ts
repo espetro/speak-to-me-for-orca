@@ -194,21 +194,21 @@ export const isSherpaVoice = (voice: string) => voice.startsWith(SHERPA);
 
 /**
  * Models live one directory per voice under $SPEAK_TO_ME_SHERPA_MODELS (or
- * ~/.config/speak-to-me/sherpa): each needs an .onnx file, tokens.txt and lexicon.txt, and may
- * carry espeak-ng-data/ for phonemization.
+ * ~/.config/speak-to-me/sherpa): each needs an .onnx file, tokens.txt, and lexicon.txt or
+ * espeak-ng-data/ for phonemization (the usual Piper model has only the latter).
  */
 function sherpaRoot(): string | undefined {
   return process.env.SPEAK_TO_ME_SHERPA_MODELS ?? join(homedir(), ".config", "speak-to-me", "sherpa");
 }
 
-function sherpaModels(): { name: string; dir: string }[] {
+export function sherpaModels(): { name: string; dir: string }[] {
   const root = sherpaRoot();
   if (!root || !existsSync(root)) return [];
   try {
     return readdirSync(root, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => join(root, d.name))
-      .filter((dir) => readdirSync(dir).some((f) => f.endsWith(".onnx")) && existsSync(join(dir, "tokens.txt")) && existsSync(join(dir, "lexicon.txt")))
+      .filter((dir) => readdirSync(dir).some((f) => f.endsWith(".onnx")) && existsSync(join(dir, "tokens.txt")) && (existsSync(join(dir, "lexicon.txt")) || existsSync(join(dir, "espeak-ng-data"))))
       .map((dir) => ({ name: basename(dir), dir }));
   } catch {
     return [];
@@ -227,26 +227,31 @@ export function sherpaVoices(): Promise<Voice[]> {
 /** VITS length-scale: below 1 speaks faster. */
 const lengthScale = (rate: string) => Math.max(0.5, Math.min(2, 1 / (1 + (Number.parseFloat(rate) || 0) / 100)));
 
+/**
+ * The command line for one model: only the lexicon and espeak-ng-data the model has. The text is the
+ * last argument; one starting with "-" gets a space in front, so it is never taken for an option.
+ */
+export function sherpaArgs(dir: string, text: string, rate: string, out: string): string[] {
+  const onnx = readdirSync(dir).find((f) => f.endsWith(".onnx"))!;
+  const lexicon = join(dir, "lexicon.txt");
+  const espeak = join(dir, "espeak-ng-data");
+  return [
+    `--vits-model=${join(dir, onnx)}`,
+    `--vits-tokens=${join(dir, "tokens.txt")}`,
+    ...(existsSync(lexicon) ? [`--vits-lexicon=${lexicon}`] : []),
+    ...(existsSync(espeak) ? [`--vits-data-dir=${espeak}`] : []),
+    `--vits-length-scale=${lengthScale(rate).toFixed(3)}`,
+    `--output-filename=${out}`,
+    text.startsWith("-") ? ` ${text}` : text,
+  ];
+}
+
 async function sherpaSynthesize(text: string, prosody: Prosody, signal?: AbortSignal): Promise<Buffer> {
   const model = sherpaModels().find((m) => SHERPA + m.name === prosody.voice);
   if (!model) throw new Error(`No sherpa-onnx model for ${prosody.voice}`);
-  const onnx = readdirSync(model.dir).find((f) => f.endsWith(".onnx"))!;
   const out = scratch("wav");
-  const espeak = join(model.dir, "espeak-ng-data");
   try {
-    await run(
-      "sherpa-onnx-offline-tts",
-      [
-        `--vits-model=${join(model.dir, onnx)}`,
-        `--vits-tokens=${join(model.dir, "tokens.txt")}`,
-        `--vits-lexicon=${join(model.dir, "lexicon.txt")}`,
-        ...(existsSync(espeak) ? [`--vits-data-dir=${espeak}`] : []),
-        `--vits-length-scale=${lengthScale(prosody.rate).toFixed(3)}`,
-        `--output-filename=${out}`,
-        text,
-      ],
-      { timeout: TIMEOUT_MS, signal, windowsHide: true },
-    );
+    await run("sherpa-onnx-offline-tts", sherpaArgs(model.dir, text, prosody.rate, out), { timeout: TIMEOUT_MS, signal, windowsHide: true });
     return await readFile(out);
   } finally {
     unlink(out).catch(() => {});

@@ -102,6 +102,9 @@ export function questionText(payload: Payload | undefined): string {
   return typeof single === "string" ? single.trim() : "";
 }
 
+/** The states Orca gives a question nobody waits on any more. */
+const CLOSED_QUESTION = new Set(["resolved", "cancelled"]);
+
 const textOf = (payload: Payload | undefined) =>
   (payload?.body?.blocks ?? []).flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n");
 
@@ -144,7 +147,9 @@ export async function replies(sessionId: string, epoch: string, limit = 30): Pro
     if (row.kind === "turn") draft.turnState = payload?.body?.state ?? String(row.lifecycle_state ?? "");
     else if (row.kind === "question") {
       const asked = questionText(payload);
-      if (asked) draft.interrupts.push(asked);
+      // Answered (a choice picked) or cancelled: nothing is left to ask. Read where a turn's state is read.
+      const state = payload?.body?.state ?? String(row.lifecycle_state ?? "");
+      if (asked && !CLOSED_QUESTION.has(state)) draft.interrupts.push(asked);
     } else if (row.kind === "message" && Number(row.assistant_prose) === 1) draft.steps.push({ kind: "text", text: textOf(payload) });
     else if (row.kind === "tool-call" || row.kind === "diff") draft.steps.push({ kind: "tool" });
   }

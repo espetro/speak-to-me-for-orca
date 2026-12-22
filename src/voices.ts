@@ -69,3 +69,23 @@ export function freshVoices<T extends { ShortName: string; Offline?: boolean }>(
   const warn = !voices.some((v) => !isApiVoice(v.ShortName) && offline(v) === isOfflineVoice(current));
   return { voices, complete, warn };
 }
+
+/**
+ * The voice put in place of the saved one when it is gone from the list (a Windows or say voice that
+ * was removed, an Edge voice Microsoft dropped), else undefined. Only a voice of the same class, so the
+ * text keeps going where it went: this computer's stays on this computer, an online one stays online,
+ * and a server voice is never swapped. With none of its class listed (no connection, so no Edge list)
+ * nothing changes. `voices` is the whole list: a language filter alone never swaps a voice; it only
+ * decides which of the candidates comes first, after one of the same engine.
+ */
+export function replacementVoice<T extends { ShortName: string; Locale: string; Offline?: boolean }>(voices: T[], current: string, lang = ""): string | undefined {
+  if (voices.some((v) => v.ShortName === current)) return undefined;
+  const wanted = voiceClass(current);
+  if (wanted === "server") return undefined;
+  const classOf = (v: T): VoiceClass => (isApiVoice(v.ShortName) ? "server" : v.Offline === true || isOfflineVoice(v.ShortName) ? "offline" : "edge");
+  const same = voices.filter((v) => classOf(v) === wanted);
+  const engine = engineOf(current);
+  const offered = (v: T) => !lang || !v.Locale || sameLanguage(v.Locale, lang);
+  const pick = (test: (v: T) => boolean) => same.find(test)?.ShortName;
+  return pick((v) => engineOf(v.ShortName) === engine && offered(v)) ?? pick((v) => engineOf(v.ShortName) === engine) ?? pick(offered) ?? same[0]?.ShortName;
+}

@@ -8,7 +8,7 @@
  */
 
 import { align, signed, splitSentences, stripMarkdown, voiceName, wordAt, type Boundary, type Sentence, type Word } from "../src/text.ts";
-import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices } from "../src/voices.ts";
+import { freshVoices, isApiVoice, isOfflineVoice, localName, mayFallBack, offeredVoices, replacementVoice } from "../src/voices.ts";
 import { defaultRules, speakable, type SpeechRules } from "../src/speech.ts";
 import type { Conversation, Reply } from "../src/replies.ts";
 import { DEFAULTS, label as keyLabel, type Command } from "../src/keys.ts";
@@ -1382,9 +1382,13 @@ let paintedLang: string | undefined;
 /** Rebuild the voice select when the list or the language filter changed; renderSettings runs on every slider release. */
 function syncVoices() {
   if (voiceList === paintedVoices && langSetting() === paintedLang) return;
+  // The saved voice is gone (removed, or dropped by Microsoft): one of its own class reads instead, or every
+  // reading would fail. Judged on the whole list, so the language filter never swaps it; setSettings paints.
+  const instead = replacementVoice(withServerVoice(voiceList), settings.voice, langSetting());
+  if (instead) return setSettings({ voice: instead });
   paintedVoices = voiceList;
   paintedLang = langSetting();
-  // Filtering narrows what is offered; the saved voice always stays in the list and is never replaced.
+  // Filtering narrows what is offered; a saved voice that is still listed always stays and is never replaced.
   const voices = offeredVoices(withServerVoice(voiceList), paintedLang, settings.voice);
   const groups = Map.groupBy(voices, (v) => (isApiVoice(v.ShortName) ? SERVER : isOffline(v) ? OFFLINE : `Online · ${localeName(v.Locale)}`));
   ui.voice.replaceChildren(
