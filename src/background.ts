@@ -283,6 +283,7 @@ function showSpeaking() {
 function endReading(controller: AbortController) {
   if (reading !== controller) return;
   reading = undefined;
+  readingItem = undefined;
   workerShown = undefined;
   showSpeaking();
 }
@@ -339,6 +340,8 @@ export function stopReading() {
   // Aborting reaches every player: the stream and each one-shot clip listen on this signal.
   reading?.abort();
   reading = undefined;
+  // Read or cut off, it is not being read any more: a play in the panel later finds nothing to take over.
+  readingItem = undefined;
   readingFrom = undefined;
   if (workerShown) (workerShown = undefined), showSpeaking();
 }
@@ -652,8 +655,7 @@ async function tick() {
     deps.log(`Speak to Me: reading ${note ? "a note from " : interrupt ? "a question from " : ""}${reply.id}`);
     // When its notes were already read, only the answer is left to read.
     const only = note ?? interrupt ?? ((notesQueued.get(reply.id) ?? 0) > 0 && (prefs.notes ?? true) ? reply.answer : undefined);
-    void read(reply, { from, only, tone: interrupt ? "question" : note ? "note" : undefined, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next) });
-    readingItem = next;
+    void read(reply, { from, only, tone: interrupt ? "question" : note ? "note" : undefined, source: { sid, rev: revs.get(sid), asked }, voice: voiceOf(chat), label: chatLabel(chat), chat, again: () => readAgain(next), item: next });
   } catch (error) {
     if (trying) retryAt.set(trying, Date.now() + RETRY_MS);
     chatsAt = 0; // the session may have been started over meanwhile
@@ -723,7 +725,8 @@ function pieces(text: string): string[] {
   return out;
 }
 
-type ReadOptions = { from?: string; only?: string; tone?: "question" | "note"; source?: ReadingFrom; voice?: string; label?: string; chat?: Chat; again?: () => boolean };
+/** `item`: the queued entry being read, for a play in the panel to take over; none for a reply read with the shortcut. */
+type ReadOptions = { from?: string; only?: string; tone?: "question" | "note"; source?: ReadingFrom; voice?: string; label?: string; chat?: Chat; again?: () => boolean; item?: Queued };
 
 async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   if (!deps || !prefs) return;
@@ -744,6 +747,8 @@ async function read(reply: Reply, options: ReadOptions = {}): Promise<void> {
   readingFrom = source;
   const controller = new AbortController();
   reading = controller;
+  // Set with the reading it belongs to, so the end of an older one never clears it.
+  readingItem = options.item;
   workerShown = { label: options.label ?? "", chat: options.chat };
   showSpeaking();
   const { signal } = controller;
